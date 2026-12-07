@@ -1476,8 +1476,18 @@ public class KantahanServer {
                 return;
             }
             case "/api/queue/remove": {
-                synchronized (lock) { queue.removeIf(x -> String.valueOf(x.get("id")).equals(String.valueOf(body.get("id")))); }
-                changed(); json(out, 200, Json.map("ok", true)); return;
+                Map<String, Object> gone = null;
+                synchronized (lock) {
+                    for (Map<String, Object> x : queue) if (String.valueOf(x.get("id")).equals(String.valueOf(body.get("id")))) { gone = x; break; }
+                    if (gone != null) queue.remove(gone);
+                }
+                changed();
+                if (gone == null) { json(out, 200, Json.map("ok", true)); return; } // already gone (someone else was quicker)
+                Map<String, Object> removed = Json.map("title", gone.get("title"), "singer", gone.get("singer"), "mode", gone.get("mode"),
+                        "by", clean(body.get("by"), 40));
+                broadcastRaw("removed", Json.stringify(removed)); // the TV shows a small notice
+                json(out, 200, Json.map("ok", true, "removed", removed));
+                return;
             }
             case "/api/queue/move": {
                 synchronized (lock) {

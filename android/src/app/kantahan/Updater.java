@@ -31,9 +31,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
- * Asks the Kantahan server on the PC / home server for the latest app version (GET /api/app/version).
- * If it's newer than this app, downloads /app/Kantahan.apk and hands it to Android's installer,
- * which asks the user to confirm. Android refuses the update unless it is signed with the same key.
+ * Finds the latest app version in two places and takes the newer one:
+ *  - the Kantahan server on the PC / home server (GET /api/app/version, then /app/Kantahan.apk), and
+ *  - online: the public GitHub releases named in update.json "online" (Kantahan.apk.json + Kantahan.apk),
+ *    so phones also update away from home or when the PC is off.
+ * The download is checked against its SHA-256 before Android's installer gets it; the installer asks the
+ * user to confirm, and refuses the update unless it is signed with the same key.
  *
  * checkOnOpen: automatic, at most every 10 minutes, waits if someone is singing.
  * checkNow:    from the About popup's "Check for updates" button; reports each step.
@@ -104,16 +107,34 @@ final class Updater {
         } catch (Exception e) { return null; }
     }
 
+    /** The online release info (Kantahan.apk.json next to Kantahan.apk at `base`), with "url" filled in, or null. */
+    private static Map<String, Object> askOnline(String base, int timeoutMs) {
+        try {
+            String text = httpText(base + "Kantahan.apk.json", timeoutMs);
+            if (text == null) return null;
+            Map<String, Object> m = Json.obj(Json.parse(text));
+            if (m == null || !(m.get("versionCode") instanceof Number)) return null;
+            if (m.get("app") != null && !"kantahan".equals(m.get("app"))) return null;
+            m.put("url", base + "Kantahan.apk");
+            return m;
+        } catch (Exception e) { return null; }
+    }
+
+    private static long code(Map<String, Object> info) { return info == null ? -1 : ((Number) info.get("versionCode")).longValue(); }
+
     private static void check(Activity act, SharedPreferences prefs, boolean force, Status status) throws Exception {
-        status.say("Hinahanap ang update server…");
+        status.say("Hinahanap ang update…");
         // 1) where to look: last place that worked, then the addresses built in at build time
         Set<String> sources = new LinkedHashSet<>();
         String remembered = prefs.getString("updateSource", null);
         if (remembered != null) sources.add(remembered);
+        String online = null; // e.g. https://github.com/<user>/kantahan-updates/releases/latest/download/
         try (InputStream in = act.getAssets().open("update.json")) {
             Map<String, Object> cfg = Json.obj(Json.parse(KantahanServer.readAll(in)));
             List<Object> list = cfg == null ? null : Json.arr(cfg.get("sources"));
             if (list != null) for (Object o : list) sources.add(o.toString().replaceAll("/+$", ""));
+            Object o = cfg == null ? null : cfg.get("online");
+            if (o != null && o.toString().startsWith("https://")) online = o.toString().replaceAll("/*$", "/");
         } catch (Exception ignore) { }
 
         String found = null;
@@ -122,24 +143,33 @@ final class Updater {
             info = askVersion(s, 2500);
             if (info != null) { found = s; break; }
         }
-        // 2) the PC's address may have changed (Wi-Fi gives out new ones): look around the local network
-        if (found == null) {
+        // 2) online releases (GitHub): works away from home and when the PC is off
+        Map<String, Object> web = null;
+        if (online != null) {
+            status.say("Tinitingnan ang online update…");
+            web = askOnline(online, 8000);
+        }
+        // 3) no PC answered and nothing online: the PC's address may have changed, so look around the Wi-Fi
+        if (found == null && web == null) {
             status.say("Hinahanap ang PC / home server sa Wi-Fi…");
             String hit = scanLan(sources);
             if (hit != null) { found = hit; info = askVersion(found, 2500); }
         }
+        if (found != null && info != null) prefs.edit().putString("updateSource", found).apply();
+        // the newer of the two wins; on a tie the PC (same Wi-Fi, faster download)
+        if (web != null && code(web) > code(info)) { info = web; found = online; }
         if (found == null || info == null) {
-            status.say("Walang nakitang update. Siguraduhing bukas ang Kantahan sa PC / home server at nasa parehong Wi-Fi.");
+            status.say("Walang nakitang update. Kailangan ng internet, o bukas ang Kantahan sa PC / home server sa parehong Wi-Fi.");
             return;
         }
-        prefs.edit().putString("updateSource", found).apply();
 
         long latest = ((Number) info.get("versionCode")).longValue();
         long mine = installedCode(act);
         String name = String.valueOf(info.get("versionName"));
         Log.i(TAG, "installed " + mine + ", available " + latest + " at " + found);
+        String from = found.equals(online) ? "online" : Uri.parse(found).getHost();
         if (latest <= mine) {
-            status.say("✅ Pinakabago na: v" + installedName(act) + " (galing sa " + Uri.parse(found).getHost() + ")");
+            status.say("✅ Pinakabago na: v" + installedName(act) + " (galing sa " + from + ")");
             return;
         }
 
@@ -165,28 +195,37 @@ final class Updater {
         }
         String url = String.valueOf(info.get("url"));
         if (!url.startsWith("http")) url = found + (url.startsWith("/") ? "" : "/") + url;
-        status.say("⬇ Dina-download ang v" + name + "…");
+        status.say("⬇ Dina-download ang v" + name + " (" + from + ")…");
         toast(act, "Dina-download ang Kantahan v" + name + "…");
-        install(act, url);
+        Object sha = info.get("sha256");
+        install(act, url, sha == null ? null : sha.toString().toLowerCase(java.util.Locale.ROOT));
         status.say("Pindutin ang \"Update\" sa lalabas na tanong ng Android.");
     }
 
-    private static void install(Activity act, String url) throws Exception {
+    /** Downloads the APK into an install session; if `sha256` is given, the file must match it or nothing is installed. */
+    private static void install(Activity act, String url, String sha256) throws Exception {
         PackageInstaller pi = act.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams params = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         params.setAppPackageName(act.getPackageName());
         int sessionId = pi.createSession(params);
         HttpURLConnection c = (HttpURLConnection) new URL(url).openConnection();
-        c.setConnectTimeout(5000);
+        c.setConnectTimeout(8000);
         c.setReadTimeout(30000);
+        c.setInstanceFollowRedirects(true); // GitHub release downloads redirect to its file servers
         try (PackageInstaller.Session session = pi.openSession(sessionId)) {
             if (c.getResponseCode() != 200) throw new Exception("download HTTP " + c.getResponseCode());
             long len = c.getContentLength();
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
             try (InputStream in = c.getInputStream(); OutputStream out = session.openWrite("kantahan.apk", 0, len > 0 ? len : -1)) {
                 byte[] buf = new byte[65536];
                 int n;
-                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                while ((n = in.read(buf)) > 0) { out.write(buf, 0, n); md.update(buf, 0, n); }
                 session.fsync(out);
+            }
+            if (sha256 != null && !sha256.isEmpty()) {
+                StringBuilder hex = new StringBuilder();
+                for (byte b : md.digest()) hex.append(String.format("%02x", b));
+                if (!hex.toString().equals(sha256)) throw new Exception("sira ang na-download (hindi tugma ang checksum)");
             }
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
             PendingIntent status = PendingIntent.getBroadcast(act, sessionId, new Intent(act, UpdateReceiver.class), flags);

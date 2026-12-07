@@ -41,8 +41,15 @@ if (-not $UpdateUrl.Count) {
   $UpdateUrl = @(Get-NetIPConfiguration | Where-Object { $_.IPv4DefaultGateway -and $_.NetAdapter.Status -eq 'Up' } |
     ForEach-Object { $_.IPv4Address.IPAddress } | Where-Object { $_ -notlike '169.254.*' } | ForEach-Object { "http://$($_):8080" })
 }
-@{ sources = @($UpdateUrl) } | ConvertTo-Json -Compress | Set-Content -Path "$build\assets\update.json" -Encoding ascii
-Write-Host "version $VersionName ($versionCode); update source: $($UpdateUrl -join ', ')"
+# online updates: the public GitHub releases address in update-online.txt (one line), e.g.
+#   https://github.com/<user>/kantahan-updates/releases/latest/download/
+$onlineFile = "$proj\update-online.txt"
+$online = if (Test-Path $onlineFile) { (Get-Content $onlineFile -Raw).Trim() } else { '' }
+if ($online -and $online -notmatch '^https://') { throw "update-online.txt must hold an https:// address" }
+$cfg = @{ sources = @($UpdateUrl) }
+if ($online) { $cfg.online = $online.TrimEnd('/') + '/' }
+$cfg | ConvertTo-Json -Compress | Set-Content -Path "$build\assets\update.json" -Encoding ascii
+Write-Host "version $VersionName ($versionCode); update source: $($UpdateUrl -join ', ')$(if ($online) { "; online: $online" })"
 
 # 3. resources + manifest
 Invoke-Step 'aapt2 compile' { & "$bt\aapt2.exe" compile --dir "$proj\res" -o "$build\res.zip" }
@@ -82,6 +89,6 @@ Invoke-Step 'apksigner sign' { & "$bt\apksigner.bat" sign --ks $ks --ks-key-alia
 Invoke-Step 'apksigner verify' { $v = & "$bt\apksigner.bat" verify --verbose $out; $v | Select-Object -First 4 | Write-Host }
 # version file the Kantahan server announces at /api/app/version (installed apps compare versionCode)
 $hash = (Get-FileHash $out -Algorithm SHA256).Hash.ToLower()
-@{ versionCode = $versionCode; versionName = $VersionName; size = (Get-Item $out).Length; sha256 = $hash; builtAt = (Get-Date).ToString('s') } |
+@{ app = 'kantahan'; versionCode = $versionCode; versionName = $VersionName; size = (Get-Item $out).Length; sha256 = $hash; builtAt = (Get-Date).ToString('s') } |
   ConvertTo-Json | Set-Content -Path "$out.json" -Encoding ascii
 "{0}  ({1:N1} MB, version {2} / {3})" -f $out, ((Get-Item $out).Length / 1MB), $VersionName, $versionCode

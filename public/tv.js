@@ -117,6 +117,7 @@
     es.addEventListener('state', function (e) { onState(JSON.parse(e.data)); });
     es.addEventListener('progress', function (e) { followProgress(JSON.parse(e.data)); });
     es.addEventListener('added', function (e) { announceAdded(JSON.parse(e.data)); });
+    es.addEventListener('removed', function (e) { announceRemoved(JSON.parse(e.data)); });
     es.addEventListener('catalog', function () { loadCatalog(); }); // new songs saved from a phone
     es.addEventListener('score', function (e) {
       var p = JSON.parse(e.data);
@@ -156,7 +157,16 @@
   var flashTimer = null, flashing = false;
   function announceAdded(a) {
     if (a.position === 0) return; // it starts right away; the banner shows who's singing
-    var html = '➕ <b>' + esc(a.singer) + '</b> nagdagdag: ' + esc(a.title) + ' <span style="color:var(--accent)">(#' + a.position + ' sa pila)</span>';
+    flashNotice('➕ <b>' + esc(a.singer) + '</b> nagdagdag: ' + esc(a.title) + ' <span style="color:var(--accent)">(#' + a.position + ' sa pila)</span>');
+  }
+  // "Juan removed Multo (added by Maria)": same small corner notice
+  function announceRemoved(r) {
+    var who = r.by ? '<b>' + esc(r.by) + '</b> tinanggal: ' : 'Tinanggal sa pila: ';
+    var added = r.singer && r.singer !== r.by ? ' <span style="color:var(--muted)">(idinagdag ni ' + esc(r.singer) + ')</span>' : '';
+    flashNotice('🗑 ' + who + (r.mode === 'original' ? '🎶 ' : '') + esc(r.title) + added);
+  }
+  // corner ticker while a song plays (away from the lyrics), or a toast on the waiting screen
+  function flashNotice(html) {
     if (!current) { $('toast').innerHTML = html; $('toast').classList.add('show'); clearTimeout(toastTimer); toastTimer = setTimeout(function () { $('toast').classList.remove('show'); }, 5000); return; }
     var t = $('ticker');
     flashing = true; t.innerHTML = html; t.classList.add('flash'); show(t, true);

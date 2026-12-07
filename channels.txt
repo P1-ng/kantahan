@@ -7,13 +7,13 @@
 [priority]
 # Karaoke songs: these channels are checked first, top to bottom,
 # before searching the rest of YouTube. Put your favorite at the top.
-https://www.youtube.com/@AtomicKaraoke
-https://www.youtube.com/@karaokeytv0618
-https://www.youtube.com/@PlayLyricsKaraoke
-https://www.youtube.com/@apmusic828
-https://www.youtube.com/@MicBoss-7126
-https://www.youtube.com/@MyKaraokeChannel
-https://www.youtube.com/@karafun
+@AtomicKaraoke
+@karaokeytv0618
+@PlayLyricsKaraoke
+@apmusic828
+@MicBoss-7126
+@MyKaraokeChannel
+@karafun
 @soonbestkaraoke
 @StingrayKaraoke
 @AT_Audiokey
@@ -26,6 +26,9 @@ https://www.youtube.com/@karafun
 
 [blacklist]
 # Never used anywhere: YouTube tab search, karaoke picks, and Jam picks.
-https://www.youtube.com/@AcousticLounge
+@AcousticLounge
 @MrRustamer
 @MaestroAleks
+@JBCKARAOKE
+@kopakopikaraoke4218
+@CoversPH

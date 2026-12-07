@@ -766,7 +766,12 @@ async function handleApi(req, res, url) {
       return json(res, 200, { ok: true, item, position });
     }
     case '/api/queue/remove': {
-      state.queue = state.queue.filter(x => x.id !== body.id); changed(); return json(res, 200, { ok: true });
+      const gone = state.queue.find(x => x.id === body.id);
+      state.queue = state.queue.filter(x => x.id !== body.id); changed();
+      if (!gone) return json(res, 200, { ok: true }); // already gone (someone else was quicker)
+      const removed = { title: gone.title, singer: gone.singer, mode: gone.mode || null, by: clean(body.by, 40) };
+      broadcast('removed', removed); // the TV shows a small notice
+      return json(res, 200, { ok: true, removed });
     }
     case '/api/queue/move': {
       const i = state.queue.findIndex(x => x.id === body.id);

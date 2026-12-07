@@ -468,7 +468,11 @@
   $('queueList').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-q]'); if (!b) return;
     var id = b.getAttribute('data-id'), act = b.getAttribute('data-q');
-    if (act === 'del') api('/api/queue/remove', { id: id });
+    if (act === 'del') { // the TV shows who took it out, so send this phone's name along
+      api('/api/queue/remove', { id: id, by: singer() }).then(function (r) {
+        if (r.removed) toast('🗑 Tinanggal sa pila: ' + (r.removed.mode === 'original' ? '🎶 ' : '') + r.removed.title);
+      }).catch(function (err) { toast('❌ ' + err.message); });
+    }
     else api('/api/queue/move', { id: id, to: act });
   });
   $('historyList').addEventListener('click', function (e) {
