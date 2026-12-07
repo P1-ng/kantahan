@@ -573,6 +573,14 @@ public class KantahanServer {
         return !Boolean.TRUE.equals(r.get("rough")) && isKaraokeTitle(Json.str(r.get("title")));
     }
 
+    // jazz re-arrangements ("Smooth Jazz Karaoke", "Jazz Version") are never picked, unless the song or singer itself is jazz
+    private static final Pattern JAZZ = Pattern.compile("jazz", Pattern.CASE_INSENSITIVE);
+
+    static boolean jazzVersion(String title, String wantTitle, String wantArtist) {
+        return title != null && JAZZ.matcher(title).find()
+                && !JAZZ.matcher((wantTitle == null ? "" : wantTitle) + " " + (wantArtist == null ? "" : wantArtist)).find();
+    }
+
     static boolean isKaraokeTitle(String t) {
         return t != null && KARAOKE_TITLE.matcher(t).find() && !NOT_KARAOKE.matcher(t).find();
     }
@@ -602,7 +610,7 @@ public class KantahanServer {
                 String title = Json.str(results.get(k).get("title"));
                 if (title == null) continue;
                 int fit = titleFit(title, wantTitle, wantArtist);
-                if (fit >= 50 || !artistFits(title, wantArtist) || !isKaraokeTitle(title)) continue;
+                if (fit >= 50 || !artistFits(title, wantArtist) || !isKaraokeTitle(title) || jazzVersion(title, wantTitle, wantArtist)) continue;
                 fits.add(new Object[]{Json.str(results.get(k).get("videoId")),
                         fit + (KEY_VARIANT.matcher(title).find() ? 20 : 0) + (GUIDE_VOCAL.matcher(title).find() ? 15 : 0) + k});
             }
@@ -622,7 +630,7 @@ public class KantahanServer {
     private String pickKey(String q, String mode) {
         loadChannels();
         // (v6: karaoke-only filter; songs picked before it are looked up again)
-        return ("original".equals(mode) ? "o3." + originalTag : "v6." + karaokeTag) + ":" + normalize(q);
+        return ("original".equals(mode) ? "o4." + originalTag : "v7." + karaokeTag) + ":" + normalize(q);
     }
 
     // ---- videos YouTube refused to play, per kind of device. Song owners (often music labels) can allow a video
@@ -685,7 +693,7 @@ public class KantahanServer {
                 String id = Json.str(r.get("videoId")), t = Json.str(r.get("title"));
                 if (id == null || t == null || seen.contains(id) || isBlocked(id, device)) continue;
                 if (titleFit(t, title, artist) >= 50 || !artistFits(t, artist)) continue; // must be this song by this singer
-                if (Boolean.TRUE.equals(r.get("rough")) || (!orig && !isKaraokeTitle(t))) continue; // and a real karaoke video (known title)
+                if (Boolean.TRUE.equals(r.get("rough")) || (!orig && !isKaraokeTitle(t)) || jazzVersion(t, title, artist)) continue; // and a real karaoke video (known title)
                 seen.add(id);
                 found.add(new Object[]{id, rankResult(r, i, orig ? "original" : "karaoke", title, artist) + qi * 3});
             }
@@ -751,6 +759,7 @@ public class KantahanServer {
             boolean rough = Boolean.TRUE.equals(results.get(k).get("rough"));
             // karaoke: karaoke videos of this song only (no tutorials, covers or plain instrumentals)
             if (!"original".equals(mode) && (!isKaraokeResult(results.get(k)) || titleFit(t, wantTitle, wantArtist) >= 50)) continue;
+            if (jazzVersion(t, wantTitle, wantArtist)) continue; // no jazz versions
             if ("original".equals(mode) && rough && anyReal) continue; // Jam: real titles beat guessed ones
             ranked.add(new Object[]{results.get(k), rankResult(results.get(k), k, mode, wantTitle, wantArtist)});
         }

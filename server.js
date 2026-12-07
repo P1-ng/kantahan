@@ -316,6 +316,9 @@ function titleFit(videoTitle, want) {
 const KARAOKE_TITLE = /karaoke|videoke|sing ?-?along/i;
 const NOT_KARAOKE = /tutorial|lesson|how to play|\bchords?\b|synthesia|sheet ?music|piano cover|guitar cover|drum cover|bass cover|easy piano|fingerstyle|reaction/i;
 function isKaraokeTitle(t) { return KARAOKE_TITLE.test(t || '') && !NOT_KARAOKE.test(t || ''); }
+// jazz re-arrangements ("Smooth Jazz Karaoke", "Jazz Version") are never picked, unless the song or singer itself is jazz
+const JAZZ = /jazz/i;
+function jazzVersion(title, want) { return JAZZ.test(title || '') && !(want && JAZZ.test((want.title || '') + ' ' + (want.artist || ''))); }
 function isKaraokeResult(r) { return !r.rough && isKaraokeTitle(r.title); } // a guessed title proves nothing
 const GUIDE_VOCAL = /lead vocal|guide vocal|guide on|with vocals?\b/i; // singer's voice left in: only if nothing better
 
@@ -344,7 +347,7 @@ async function favoriteChannelMatch(want) {
     try { results = await ytChannelSearch(handle, q); } catch (e) { continue; }
     const fits = results
       .map((r, i) => ({ r, fit: titleFit(r.title, want), i }))
-      .filter(x => x.fit < 50 && artistFits(x.r.title, want) && isKaraokeTitle(x.r.title))
+      .filter(x => x.fit < 50 && artistFits(x.r.title, want) && isKaraokeTitle(x.r.title) && !jazzVersion(x.r.title, want))
       .map(x => ({ r: x.r, rank: x.fit + (KEY_VARIANT.test(x.r.title) ? 20 : 0) + (GUIDE_VOCAL.test(x.r.title) ? 15 : 0) + x.i }))
       .sort((a, b) => a.rank - b.rank)
       .slice(0, 3);
@@ -357,8 +360,8 @@ async function favoriteChannelMatch(want) {
 const resolving = new Map(); // same song asked twice at once -> share one lookup
 // v5 = karaoke, priority channels first then ranked by quality; o3 = original versions.
 // The tag changes whenever channels.txt does, so earlier picks get looked up again.
-// (v6: karaoke-only filter; songs picked before it are looked up again)
-function pickKey(q, mode) { return (mode === 'original' ? 'o3.' + PICK_TAG.original : 'v6.' + PICK_TAG.karaoke) + ':' + normalize(q); }
+// (v6: karaoke-only filter; v7/o4: no jazz versions. Songs picked before a bump are looked up again)
+function pickKey(q, mode) { return (mode === 'original' ? 'o4.' + PICK_TAG.original : 'v7.' + PICK_TAG.karaoke) + ':' + normalize(q); }
 
 // ---- videos YouTube refused to play, per kind of device. Song owners (often music labels) can allow a video
 // on computers but block it on phones, so a screen reports each refusal and phones skip those videos next time.
@@ -390,7 +393,7 @@ async function moreVideos(item, device, tried) {
     results.forEach((r, i) => {
       if (seen.has(r.videoId) || isBlocked(r.videoId, device)) return;
       if (titleFit(r.title, want) >= 50 || !artistFits(r.title, want)) return; // must be this song by this singer
-      if (r.rough || (!orig && !isKaraokeTitle(r.title))) return; // and a real karaoke video (with a known title)
+      if (r.rough || (!orig && !isKaraokeTitle(r.title)) || jazzVersion(r.title, want)) return; // and a real karaoke video (with a known title)
       seen.add(r.videoId);
       found.push({ r, rank: rankResult(r, i, orig ? 'original' : 'karaoke', want) + qi * 3 });
     });
@@ -420,6 +423,7 @@ async function matchVideos(q, key, mode, want) {
     try { results = await ytSearch(q); }
     catch (e) { await new Promise(r => setTimeout(r, 2000)); results = await ytSearch(q); } // YouTube sometimes refuses one request
   } catch (e) { if (!fav) throw e; } // the favorite channel's video is enough; the others are only spares
+  results = results.filter(r => !jazzVersion(r.title, want));
   if (mode !== 'original') results = results.filter(r => isKaraokeResult(r) && titleFit(r.title, want) < 50); // karaoke videos of this song only
   else if (results.some(r => !r.rough)) results = results.filter(r => !r.rough); // Jam: real titles beat guessed ones
   const top = results

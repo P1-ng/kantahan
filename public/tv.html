@@ -42,7 +42,7 @@
   @keyframes bob { 0%, 100% { transform: translateY(0) rotate(-8deg); } 50% { transform: translateY(-1.2vw) rotate(8deg); } }
 
   /* now singing banner + up next ticker */
-  #banner { position: fixed; top: 3vh; left: 3vw; right: 22.5vw; display: flex; /* leaves the top-right corner for ＋ Kanta + QR */ align-items: center; gap: 2vw;
+  #banner { position: fixed; top: 3vh; left: 3vw; right: 20.7vw; display: flex; /* leaves the top-right corner for ＋ Kanta + QR */ align-items: center; gap: 2vw;
     background: var(--panel); border-left: .6vw solid var(--accent); padding: 1.4vw 2vw; border-radius: 1vw;
     transition: opacity .8s, transform .8s; }
   #banner.fade { opacity: 0; transform: translateY(-2vh); }
@@ -53,13 +53,13 @@
   #ticker { position: fixed; bottom: 2.5vh; right: 2vw; max-width: 46vw; background: var(--panel); padding: .8vw 1.4vw;
     border-radius: .8vw; font-size: 1.4vw; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
   #ticker b { color: var(--text); }
-  /* top-right corner stack during songs: [＋ Kanta] (10vw), then the "join" QR box (18vw) right under it */
-  #cornerQr { position: fixed; right: 3vw; top: calc(3vh + 4vw); top: calc(3vh + .6vw + max(34px, 3.4vw)); width: 18vw; text-align: center;
-    background: var(--panel); border-radius: .72vw; padding: .54vw; }
-  #qrSmall { background: #fff; padding: .36vw; border-radius: .45vw; line-height: 0; }
+  /* top-right corner stack during songs: [＋ Kanta] (10vw), then the "join" QR box (16.2vw) right under it */
+  #cornerQr { position: fixed; right: 3vw; top: calc(3vh + 4vw); top: calc(3vh + .6vw + max(34px, 3.4vw)); width: 16.2vw; text-align: center;
+    background: var(--panel); border-radius: .65vw; padding: .49vw; }
+  #qrSmall { background: #fff; padding: .32vw; border-radius: .41vw; line-height: 0; }
   #qrSmall img, #qrSmall canvas { width: 100% !important; height: auto !important; image-rendering: pixelated; }
-  #cornerQr .cq-cap { font-size: 1.53vw; font-weight: 700; color: var(--accent); margin-top: .45vw; line-height: 1.2; }
-  #cornerQr .cq-url { font-size: 2.7vw; font-weight: 700; color: var(--text); margin-top: .27vw; line-height: 1.1; letter-spacing: -.02em;
+  #cornerQr .cq-cap { font-size: 1.38vw; font-weight: 700; color: var(--accent); margin-top: .41vw; line-height: 1.2; }
+  #cornerQr .cq-url { font-size: 2.43vw; font-weight: 700; color: var(--text); margin-top: .24vw; line-height: 1.1; letter-spacing: -.02em;
     overflow-wrap: break-word; word-wrap: break-word; }
   @media (orientation: portrait) { #cornerQr { display: none !important; } }
   #panelBtn { font: inherit; font-weight: 800; color: #1a0f00; background: var(--accent); border: 0; border-radius: 99px; cursor: pointer;
