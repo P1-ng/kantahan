@@ -42,6 +42,7 @@ public class MainActivity extends Activity {
         status.setTextSize(20);
         status.setGravity(Gravity.CENTER);
         setContentView(status);
+        Updater.checkOnOpen(this, false); // first thing on every launch: newer version online or on the PC? (see Updater)
 
         web = new WebView(this);
         web.setBackgroundColor(Color.parseColor("#140b26"));
@@ -105,7 +106,6 @@ public class MainActivity extends Activity {
                 setContentView(web);
                 // TV boxes open straight to the stage; phones open the song picker
                 web.loadUrl("http://127.0.0.1:" + srv.getPort() + (isTvDevice() ? "/tv" : "/"));
-                Updater.checkOnOpen(this); // newer version on the PC / home server? (see Updater)
             }
             return;
         }
@@ -139,7 +139,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
-        if (loaded) Updater.checkOnOpen(this); // reopened from the background
+        if (loaded) Updater.checkOnOpen(this, true); // reopened from the background: check again
     }
 
     @Override

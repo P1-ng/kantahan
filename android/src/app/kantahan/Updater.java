@@ -38,7 +38,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * The download is checked against its SHA-256 before Android's installer gets it; the installer asks the
  * user to confirm, and refuses the update unless it is signed with the same key.
  *
- * checkOnOpen: automatic, at most every 10 minutes, waits if someone is singing.
+ * checkOnOpen: automatic, first thing on every launch and on every return to the app; waits if someone is singing.
  * checkNow:    from the About popup's "Check for updates" button; reports each step.
  */
 final class Updater {
@@ -46,14 +46,19 @@ final class Updater {
 
     private static final String TAG = "KantahanUpdate";
     private static final String PREFS = "kantahan";
-    private static final long MIN_INTERVAL_MS = 10 * 60 * 1000;
+    private static final long RESUME_GAP_MS = 60 * 1000;
     private static volatile boolean running = false;
 
     private Updater() { }
 
-    static void checkOnOpen(Activity act) {
+    /**
+     * Runs on every launch (first thing) and every time the app comes back to the front.
+     * fromResume: skip if a check ran within the last minute, so cancelling Android's
+     * "Update?" prompt (which also brings the app back to the front) doesn't ask again right away.
+     */
+    static void checkOnOpen(Activity act, boolean fromResume) {
         SharedPreferences prefs = act.getSharedPreferences(PREFS, Context.MODE_PRIVATE);
-        if (System.currentTimeMillis() - prefs.getLong("lastCheck", 0) < MIN_INTERVAL_MS) return;
+        if (fromResume && System.currentTimeMillis() - prefs.getLong("lastCheck", 0) < RESUME_GAP_MS) return;
         start(act, false, msg -> Log.i(TAG, msg));
     }
 
