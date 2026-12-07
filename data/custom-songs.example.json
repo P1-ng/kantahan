@@ -1,0 +1,7 @@
+{
+  "_note": "Copy this file to custom-songs.json (same folder) and add your own songs. They get numbers 20001+ and show under 'Custom'. The server reloads this file automatically when you save it. Optional: \"yt\" = exact YouTube video id to always use, \"q\" = custom search text, \"cat\" = one of classic, banda, hugot, bago, pasko, custom.",
+  "songs": [
+    { "title": "Sample Song Title", "artist": "Sample Artist" },
+    { "title": "Another Song", "artist": "Another Artist", "cat": "bago", "q": "Another Song Another Artist videoke" }
+  ]
+}

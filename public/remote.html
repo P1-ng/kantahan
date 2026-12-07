@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="fil">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#140b26">
+<title>Kantahan</title>
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/icon.svg">
+<link rel="stylesheet" href="/remote.css">
+</head>
+<body>
+<header class="top">
+  <button class="brand" id="brandBtn" type="button" title="Tungkol sa Kantahan">🎤 <span>Kantahan</span></button>
+  <label class="singer">
+    <span>Aawitin ni</span>
+    <input id="singer" maxlength="40" placeholder="Pangalan mo (required)" autocomplete="nickname" required>
+  </label>
+  <a class="tvlink" href="/tv" target="_blank" title="Open the TV screen on this device">📺 TV</a>
+</header>
+
+<nav class="tabs" role="tablist">
+  <button class="tab only-mobile" data-tab="queue"><span class="ti">📋</span>Pila <b id="qCount" class="pill hidden">0</b></button>
+  <button class="tab active" data-tab="catalog"><span class="ti">🎤</span>Kanta</button>
+  <button class="tab" data-tab="jam"><span class="ti">🎶</span>Jam</button>
+  <button class="tab" data-tab="youtube"><span class="ti">▶️</span>YouTube</button>
+  <button class="tab" data-tab="fav"><span class="ti">⭐</span>Favorites</button>
+  <button class="tab" data-tab="top"><span class="ti">🔥</span>Most Played</button>
+  <button class="tab" data-tab="local"><span class="ti">📁</span>Files</button>
+</nav>
+
+<main class="layout">
+  <section class="pane" id="pane-catalog">
+    <!-- frozen under the tabs while the song list scrolls -->
+    <div class="panehead">
+      <div class="jamnote hidden" id="jamNote">🎶 <b>Jam</b> — original na recording (may boses ng singer), hindi karaoke. Pang-sabay o pang-pakinig; walang score.</div>
+      <div class="searchrow">
+        <input id="catSearch" type="search" placeholder="Hanapin: title, artist, o song number…" autocomplete="off">
+        <select id="genre" title="Genre"><option value="">Lahat ng genre</option></select>
+      </div>
+      <div class="chips" id="catChips"></div>
+    </div>
+    <ul class="list" id="catList"></ul>
+  </section>
+
+  <section class="pane hidden" id="pane-youtube">
+    <div class="panehead">
+      <form class="searchrow" id="ytForm">
+        <input id="ytSearch" type="search" placeholder="Kahit anong kanta… (e.g. Multo Cup of Joe)" autocomplete="off">
+        <button class="btn primary" type="submit">Search</button>
+      </form>
+      <label class="check"><input type="checkbox" id="ytKaraoke" checked> Karaoke versions lang</label>
+    </div>
+    <ul class="list" id="ytList"><li class="empty">Search YouTube for any song not in the list.</li></ul>
+  </section>
+
+  <section class="pane hidden" id="pane-fav">
+    <div class="panehead">
+      <div class="panetitle" id="favTitle">⭐ Mga paborito</div>
+      <div class="searchrow">
+        <input id="favSearch" type="search" placeholder="Hanapin sa favorites…" autocomplete="off">
+      </div>
+    </div>
+    <ul class="list" id="favList"></ul>
+  </section>
+
+  <section class="pane hidden" id="pane-top">
+    <div class="panehead">
+      <div class="chips" id="topChips">
+        <button class="chip lang active" data-who="all" type="button">👨‍👩‍👧 Lahat</button>
+        <button class="chip lang" data-who="me" type="button">🎤 Ako lang</button>
+      </div>
+    </div>
+    <ul class="list" id="topList"></ul>
+  </section>
+
+  <section class="pane hidden" id="pane-local">
+    <div class="panehead">
+      <div class="searchrow">
+        <input id="localSearch" type="search" placeholder="Filter your files…" autocomplete="off">
+        <button class="btn" id="localRefresh" type="button">↻</button>
+      </div>
+    </div>
+    <ul class="list" id="localList"></ul>
+  </section>
+
+  <aside class="pane side" id="pane-queue">
+    <div class="side-head">
+      <h2>Pila <small id="tvStatus"></small></h2>
+      <button class="btn small ghost" id="clearQueue" type="button">Clear</button>
+    </div>
+    <ol class="queue" id="queueList"></ol>
+    <details class="history">
+      <summary>Mga nakanta na</summary>
+      <ul class="list compact" id="historyList"></ul>
+    </details>
+    <label class="check"><input type="checkbox" id="scoreToggle"> Ipakita ang score pagkatapos kumanta</label>
+  </aside>
+</main>
+
+<footer class="player" id="player">
+  <div class="np">
+    <div class="np-label">Kumakanta ngayon</div>
+    <div class="np-title" id="npTitle">—</div>
+    <div class="np-sub" id="npSub">Walang tumutugtog. Pumili ng kanta!</div>
+  </div>
+  <div class="ctrls">
+    <a class="lyrics" href="/tv?mirror=1" title="Fullscreen lyrics on this device">🎬<span class="long"> Lyrics</span></a>
+    <button class="cbtn" data-act="restart" title="Ulitin">⏮</button>
+    <button class="cbtn big" data-act="toggle" id="ppBtn" title="Play/Pause">⏯</button>
+    <button class="cbtn" data-act="finish" title="Tapusin ang kanta (may score)">🏁</button>
+    <button class="cbtn" data-act="skip" title="Skip (walang score)">⏭</button>
+    <button class="cbtn" data-act="voldown" title="Hinaan">🔉</button>
+    <span class="vol" id="volVal">80</span>
+    <button class="cbtn" data-act="volup" title="Lakasan">🔊</button>
+  </div>
+</footer>
+
+<div id="saveModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="svHead">
+  <form class="sheet" id="saveForm" autocomplete="off">
+    <h3 id="svHead">💾 I-save sa Kanta</h3>
+    <div class="svPreview"><img id="svThumb" alt=""><div class="a" id="svOrig"></div></div>
+    <label class="fld">Title
+      <input id="svT" required maxlength="120">
+    </label>
+    <label class="fld">Artist
+      <span class="inrow"><input id="svA" maxlength="80"><button type="button" class="btn small" id="svSwap" title="Palitan ang Title at Artist">⇄</button></span>
+    </label>
+    <div class="two">
+      <label class="fld">Wika
+        <select id="svLang"><option value="opm">🇵🇭 OPM</option><option value="en">🌎 English</option></select>
+      </label>
+      <label class="fld">Genre
+        <select id="svG"></select>
+      </label>
+    </div>
+    <label class="fld">Category
+      <select id="svCat"></select>
+    </label>
+    <div class="sheetActs">
+      <button type="button" class="btn ghost" id="svCancel">Cancel</button>
+      <button type="submit" class="btn primary" id="svOk">💾 I-save</button>
+    </div>
+  </form>
+</div>
+
+<div id="aboutModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="abHead">
+  <div class="sheet about">
+    <div class="abLogo" id="abHead">🎤 <span>Kantahan</span></div>
+    <div class="abTag">Home videoke · OPM at English, classics hanggang bago</div>
+    <dl class="abList">
+      <dt>Video quality</dt>
+      <dd>
+        <select id="abQuality" title="Kalidad ng video sa TV screen (para sa lahat)">
+          <option value="480">480p</option>
+          <option value="720">720p</option>
+          <option value="1080">1080p</option>
+        </select>
+        <div class="abHint">Para sa TV screen · para sa lahat</div>
+      </dd>
+      <dt>Developer</dt><dd>Ping</dd>
+      <dt>Version</dt><dd id="abVer">…</dd>
+      <dt>Server</dt><dd id="abSrv">…</dd>
+      <dt>Mga kanta</dt><dd id="abSongs">…</dd>
+    </dl>
+    <div class="abStatus hidden" id="abStatus"></div>
+    <div class="abLinks hidden" id="abLinks">
+      <a class="btn small" id="abApk" href="/app/Kantahan.apk" download>📲 I-download ang Android app</a>
+      <button class="btn small" id="abReload" type="button">↻ I-reload ang page</button>
+    </div>
+    <div class="sheetActs">
+      <button type="button" class="btn ghost" id="abClose">Isara</button>
+      <button type="button" class="btn primary" id="abUpdate">🔄 Check for updates</button>
+    </div>
+  </div>
+</div>
+
+<div id="toast" class="toast"></div>
+<script src="/remote.js"></script>
+</body>
+</html>

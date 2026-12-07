@@ -1,0 +1,220 @@
+<!doctype html>
+<html lang="fil">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kantahan TV</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  :root {
+    --bg: #0b0716; --panel: rgba(20, 12, 40, .82); --text: #fff7ec; --muted: #b9abd6;
+    --accent: #ffcf33; --accent2: #ff4f8b; --accent3: #36d6c3;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: var(--bg); color: var(--text); overflow: hidden;
+    font-family: "Segoe UI", Roboto, "Noto Sans", Arial, sans-serif; }
+  #stage { position: fixed; inset: 0; top: 0; left: 0; right: 0; bottom: 0; background: #000; }
+  #ytWrap, #yt, #yt iframe, #localVideo { position: absolute; top: 0; left: 0; width: 100%; height: 100%; border: 0; }
+  /* Main TV: draw the YouTube player at a full 1920x1080 and shrink it to fit the screen.
+     YouTube picks quality from the player's size, so this makes it send 1080p even when
+     the TV's browser reports a smaller screen (many TV browsers say 1280x720). */
+  html.hd #ytWrap { width: var(--hd-w, 1920px); height: var(--hd-h, 1080px); left: 50%; top: 50%;
+    transform: translate(-50%, -50%) scale(var(--hd-scale, 1)); transform-origin: center center; }
+  #localVideo { background: #000; display: none; }
+  .hidden { display: none !important; }
+
+  /* idle / welcome screen */
+  #idle { position: fixed; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center;
+    background: radial-gradient(circle at 20% 20%, #3b1470 0%, transparent 45%), radial-gradient(circle at 80% 80%, #6d0f3d 0%, transparent 45%), var(--bg); }
+  .idle-wrap { display: flex; gap: 6vw; align-items: center; padding: 4vw; width: 100%; max-width: 1600px; }
+  .idle-left { flex: 1.2; }
+  .logo { font-size: 7vw; font-weight: 900; letter-spacing: -.02em; line-height: 1; margin: 0;
+    background: linear-gradient(90deg, var(--accent), var(--accent2)); -webkit-background-clip: text; background-clip: text; color: transparent; }
+  .tag { font-size: 2vw; color: var(--muted); margin: 1vw 0 3vw; }
+  .join { font-size: 1.8vw; line-height: 1.5; }
+  .join b { color: var(--accent); }
+  .url { display: inline-block; margin-top: .6vw; font-size: 2.6vw; font-weight: 800; color: var(--accent3); word-break: break-all; }
+  .numhint { margin-top: 2.5vw; font-size: 1.4vw; color: var(--muted); }
+  .idle-right { flex: .8; display: flex; flex-direction: column; align-items: center; gap: 2vw; }
+  #qr { background: #fff; padding: 1vw; border-radius: 1vw; width: 22vw; height: 22vw; display: flex; align-items: center; justify-content: center; }
+  #qr img, #qr canvas { width: 100% !important; height: 100% !important; image-rendering: pixelated; }
+  .mic { font-size: 9vw; animation: bob 2.4s ease-in-out infinite; }
+  @keyframes bob { 0%, 100% { transform: translateY(0) rotate(-8deg); } 50% { transform: translateY(-1.2vw) rotate(8deg); } }
+
+  /* now singing banner + up next ticker */
+  #banner { position: fixed; top: 3vh; left: 3vw; right: 22.5vw; display: flex; /* leaves the top-right corner for ＋ Kanta + QR */ align-items: center; gap: 2vw;
+    background: var(--panel); border-left: .6vw solid var(--accent); padding: 1.4vw 2vw; border-radius: 1vw;
+    transition: opacity .8s, transform .8s; }
+  #banner.fade { opacity: 0; transform: translateY(-2vh); }
+  #banner .who { font-size: 1.5vw; color: var(--accent); font-weight: 800; text-transform: uppercase; letter-spacing: .08em; }
+  #banner .what { font-size: 2.6vw; font-weight: 800; line-height: 1.15; }
+  #banner .by { font-size: 1.5vw; color: var(--muted); }
+  #banner .num { font-size: 1.6vw; background: var(--accent); color: #1a0f00; font-weight: 900; padding: .4vw 1vw; border-radius: .6vw; }
+  #ticker { position: fixed; bottom: 2.5vh; right: 2vw; max-width: 46vw; background: var(--panel); padding: .8vw 1.4vw;
+    border-radius: .8vw; font-size: 1.4vw; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #ticker b { color: var(--text); }
+  /* top-right corner stack during songs: [＋ Kanta] (10vw), then the "join" QR box (18vw) right under it */
+  #cornerQr { position: fixed; right: 3vw; top: calc(3vh + 4vw); top: calc(3vh + .6vw + max(34px, 3.4vw)); width: 18vw; text-align: center;
+    background: var(--panel); border-radius: .72vw; padding: .54vw; }
+  #qrSmall { background: #fff; padding: .36vw; border-radius: .45vw; line-height: 0; }
+  #qrSmall img, #qrSmall canvas { width: 100% !important; height: auto !important; image-rendering: pixelated; }
+  #cornerQr .cq-cap { font-size: 1.53vw; font-weight: 700; color: var(--accent); margin-top: .45vw; line-height: 1.2; }
+  #cornerQr .cq-url { font-size: 2.7vw; font-weight: 700; color: var(--text); margin-top: .27vw; line-height: 1.1; letter-spacing: -.02em;
+    overflow-wrap: break-word; word-wrap: break-word; }
+  @media (orientation: portrait) { #cornerQr { display: none !important; } }
+  #panelBtn { font: inherit; font-weight: 800; color: #1a0f00; background: var(--accent); border: 0; border-radius: 99px; cursor: pointer;
+    box-shadow: 0 4px 16px rgba(0,0,0,.45); } /* no z-index: like the QR, it stays behind the score / start screens */
+  #panelBtn:focus { outline: 3px solid #fff; outline-offset: 2px; }
+  #panelBtn.corner { position: fixed; right: 3vw; top: 3vh; width: 10vw; padding: 0 .4vw; border-radius: .8vw;
+    display: flex; align-items: center; justify-content: center; white-space: nowrap;
+    height: 3.4vw; height: max(34px, 3.4vw); font-size: 1.35vw; font-size: max(14px, 1.35vw); }
+  #panelBtn.float { position: fixed; left: 3vw; bottom: 3vh; font-size: max(15px, 1.4vw); padding: max(9px, .8vw) max(16px, 1.6vw); }
+  .mirror #panelBtn.float { bottom: 48px; } /* above the "Lyrics lang" badge */
+  #ticker.flash { color: var(--text); border: 2px solid var(--accent3); background: rgba(20, 12, 40, .95); }
+
+  /* up next list on idle */
+  .upnext { width: 100%; max-width: 32vw; background: rgba(255,255,255,.06); border-radius: 1vw; padding: 1.2vw 1.6vw; font-size: 1.4vw; }
+  .upnext h3 { margin: 0 0 .6vw; font-size: 1.3vw; color: var(--accent); text-transform: uppercase; letter-spacing: .1em; }
+  .upnext ol { margin: 0; padding-left: 1.6vw; }
+  .upnext li { margin: .3vw 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .upnext li span { color: var(--muted); }
+
+  /* score */
+  #score { position: fixed; top: 0; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column; align-items: center; justify-content: center;
+    background: radial-gradient(circle, rgba(60,20,110,.92), rgba(5,3,12,.97)); text-align: center; }
+  #score .lbl { font-size: 2.4vw; color: var(--muted); letter-spacing: .3em; text-transform: uppercase; }
+  #score .val { font-size: 22vw; font-weight: 900; line-height: 1; color: var(--accent);
+    text-shadow: 0 0 3vw rgba(255, 207, 51, .55); }
+  #score .msg { font-size: 3.6vw; font-weight: 800; margin-top: 1vw; }
+  #score .sub { font-size: 1.8vw; color: var(--muted); margin-top: 1.4vw; }
+
+  /* number entry (TV remote digits) */
+  #numpad { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--panel); border: .3vw solid var(--accent);
+    border-radius: 1.4vw; padding: 2vw 3vw; text-align: center; min-width: 40vw; }
+  #numpad .digits { font-size: 7vw; font-weight: 900; letter-spacing: .15em; color: var(--accent); font-variant-numeric: tabular-nums; }
+  #numpad .match { font-size: 2vw; min-height: 2.6vw; }
+  #numpad .help { font-size: 1.2vw; color: var(--muted); margin-top: .8vw; }
+
+  /* start gate (browsers need one click before sound can play) */
+  #gate { position: fixed; top: 0; left: 0; right: 0; bottom: 0; background: rgba(5,3,12,.94); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2vw; }
+  #gate button { font-size: 3vw; font-weight: 900; padding: 1.6vw 4vw; border-radius: 99vw; border: 0; cursor: pointer;
+    background: linear-gradient(90deg, var(--accent), var(--accent2)); color: #1a0a1f; }
+  #gate button:focus { outline: .4vw solid #fff; outline-offset: .4vw; }
+  #gate p { font-size: 1.6vw; color: var(--muted); margin: 0; }
+
+  #toast { position: fixed; left: 50%; bottom: 8vh; transform: translateX(-50%); background: var(--panel); padding: 1vw 2vw;
+    border-radius: 1vw; font-size: 1.8vw; transition: opacity .4s; opacity: 0; pointer-events: none; border: 2px solid var(--accent3); }
+  #toast.show { opacity: 1; }
+  #audioViz { position: absolute; top: 0; left: 0; right: 0; bottom: 0; display: flex; align-items: center; justify-content: center; flex-direction: column;
+    background: radial-gradient(circle at 50% 40%, #3b1470, var(--bg)); font-size: 3vw; text-align: center; padding: 4vw; }
+  #audioViz .big { font-size: 10vw; }
+  #tools { position: fixed; top: 12px; right: 12px; display: flex; gap: 8px; opacity: 0; transition: opacity .3s; z-index: 20; }
+  #tools.on { opacity: 1; }
+  #tools a, #tools button { font: inherit; font-size: 16px; font-weight: 700; color: var(--text); background: var(--panel); border: 1px solid rgba(255,255,255,.25);
+    border-radius: 10px; padding: 10px 14px; cursor: pointer; text-decoration: none; }
+  #panel { position: fixed; top: 0; right: 0; bottom: 0; width: 440px; max-width: 100vw; z-index: 30; display: flex; flex-direction: column;
+    background: #140b26; box-shadow: -8px 0 30px rgba(0,0,0,.6); }
+  #panel .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 10px; border-bottom: 1px solid rgba(255,255,255,.15); }
+  #panel .panel-head button, #panel .panel-head a { font: inherit; font-size: 15px; font-weight: 700; color: var(--text); background: var(--panel);
+    border: 1px solid rgba(255,255,255,.25); border-radius: 10px; padding: 8px 12px; cursor: pointer; text-decoration: none; }
+  #panel .panel-head a { color: var(--muted); font-weight: 500; }
+  #panelFrame { flex: 1; width: 100%; border: 0; background: #140b26; }
+  /* while the song picker is open, the rest of the screen catches taps: tapping outside the picker closes it (like ✕ Isara) */
+  #panelBack { position: fixed; inset: 0; top: 0; right: 0; bottom: 0; left: 0; z-index: 29; background: rgba(0,0,0,.25); cursor: pointer; }
+  #muteBadge { position: fixed; bottom: 12px; left: 12px; font-size: 14px; background: var(--panel); padding: 6px 10px; border-radius: 8px; color: var(--muted); }
+
+  /* phones held upright: the vw-based sizes get too small, so scale them up */
+  @media (orientation: portrait) {
+    #banner { top: 12px; left: 12px; right: 12px; padding: 10px 12px; gap: 10px; border-left-width: 5px; }
+    #banner .who { font-size: 12px; } #banner .what { font-size: 18px; } #banner .by { font-size: 13px; } #banner .num { font-size: 12px; padding: 3px 6px; }
+    #ticker { font-size: 13px; max-width: calc(100% - 24px); right: 12px; bottom: 44px; padding: 6px 10px; }
+    #score .lbl { font-size: 14px; } #score .val { font-size: 40vw; } #score .msg { font-size: 20px; } #score .sub { font-size: 14px; }
+    #gate button { font-size: 20px; padding: 14px 24px; } #gate p { font-size: 14px; padding: 0 24px; text-align: center; }
+    .idle-wrap { flex-direction: column; gap: 24px; } .logo { font-size: 14vw; } .tag { font-size: 4vw; } .join { font-size: 4vw; } .url { font-size: 6vw; }
+    .numhint { font-size: 3.4vw; } #qr { width: 50vw; height: 50vw; } .upnext { max-width: 100%; font-size: 14px; } .upnext h3 { font-size: 13px; }
+    #toast { font-size: 14px; padding: 8px 14px; } #pausedBadge { font-size: 20px; padding: 10px 18px; }
+  }
+  #pausedBadge { position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); font-size: 4vw; font-weight: 900; background: var(--panel); padding: 1.4vw 3vw; border-radius: 1vw; }
+</style>
+</head>
+<body>
+  <div id="stage">
+    <div id="ytWrap"><div id="yt"></div></div>
+    <video id="localVideo" playsinline></video>
+    <div id="audioViz" class="hidden"><div class="big">🎶</div><div id="audioTitle"></div></div>
+  </div>
+
+  <div id="idle">
+    <div class="idle-wrap">
+      <div class="idle-left">
+        <h1 class="logo">Kantahan</h1>
+        <div class="tag">Home videoke · OPM classics hanggang bagong hits</div>
+        <div class="join">
+          <b>Pumili ng kanta</b> — i-scan ang QR o buksan sa phone/PC:<br>
+          <span class="url" id="joinUrl">…</span>
+        </div>
+        <div class="numhint">May song number ka? I-type sa TV remote ang numero, tapos OK.</div>
+      </div>
+      <div class="idle-right">
+        <div id="qr"><span class="mic">🎤</span></div>
+        <div class="upnext hidden" id="idleNext"><h3>Susunod</h3><ol id="idleNextList"></ol></div>
+      </div>
+    </div>
+  </div>
+
+  <div id="banner" class="hidden">
+    <div class="num" id="bNum"></div>
+    <div>
+      <div class="who" id="bWho"></div>
+      <div class="what" id="bWhat"></div>
+      <div class="by" id="bBy"></div>
+    </div>
+  </div>
+  <div id="ticker" class="hidden"></div>
+  <div id="cornerQr" class="hidden">
+    <div id="qrSmall"></div>
+    <div class="cq-cap">Scan para pumili ng kanta</div>
+    <div class="cq-url" id="cqUrl"></div>
+  </div>
+  <!-- always on screen: under the corner QR during songs, floating bottom-left otherwise -->
+  <button id="panelBtn" class="float hidden" type="button" title="Pumili ng kanta habang tumutugtog">＋ Kanta</button>
+  <div id="pausedBadge" class="hidden">⏸ Naka-pause</div>
+
+  <div id="score" class="hidden">
+    <div class="lbl">Iyong Score</div>
+    <div class="val" id="scoreVal">0</div>
+    <div class="msg" id="scoreMsg"></div>
+    <div class="sub" id="scoreSub"></div>
+  </div>
+
+  <div id="numpad" class="hidden">
+    <div class="digits" id="npDigits"></div>
+    <div class="match" id="npMatch"></div>
+    <div class="help">OK = idagdag sa pila · Back = burahin</div>
+  </div>
+
+  <div id="muteBadge" class="hidden">🔇 Naka-mute — sabay sa screen na may tunog</div>
+  <div id="tools">
+    <button id="fsBtn" type="button" title="Fullscreen (F)">⛶ Fullscreen</button>
+  </div>
+
+  <!-- song picker over the stage: the song keeps playing underneath -->
+  <div id="panelBack" class="hidden" title="Isara"></div>
+  <div id="panel" class="hidden" aria-label="Pumili ng kanta">
+    <div class="panel-head">
+      <button id="panelClose" type="button">✕ Isara</button>
+      <a id="exitTv" href="/">Umalis sa TV screen</a>
+    </div>
+    <iframe id="panelFrame" title="Kantahan remote"></iframe>
+  </div>
+
+  <div id="gate">
+    <button id="startBtn" autofocus>🎤 Simulan ang Kantahan</button>
+    <p id="gateHelp">Press OK on your TV remote, or click / tap to start.</p>
+  </div>
+  <div id="toast"></div>
+
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
+  <script src="/tv.js"></script>
+</body>
+</html>

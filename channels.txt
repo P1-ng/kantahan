@@ -1,0 +1,31 @@
+# Kantahan - YouTube channels
+#
+# Paste one channel per line: the link (https://www.youtube.com/@Name) or just @Name.
+# Lines starting with # are notes and are ignored. Blank lines are fine.
+# Changes take effect on the next patch (PC server restart + new phone app build).
+
+[priority]
+# Karaoke songs: these channels are checked first, top to bottom,
+# before searching the rest of YouTube. Put your favorite at the top.
+https://www.youtube.com/@AtomicKaraoke
+https://www.youtube.com/@karaokeytv0618
+https://www.youtube.com/@PlayLyricsKaraoke
+https://www.youtube.com/@apmusic828
+https://www.youtube.com/@MicBoss-7126
+https://www.youtube.com/@MyKaraokeChannel
+https://www.youtube.com/@karafun
+@soonbestkaraoke
+@StingrayKaraoke
+@AT_Audiokey
+@KaraoKeysPH
+@CCKaraoke
+@partytymekaraokechannel6967
+@sing2piano
+
+
+
+[blacklist]
+# Never used anywhere: YouTube tab search, karaoke picks, and Jam picks.
+https://www.youtube.com/@AcousticLounge
+@MrRustamer
+@MaestroAleks

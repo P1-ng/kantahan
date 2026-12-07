@@ -1,0 +1,9 @@
+{
+  "name": "Kantahan Home Karaoke",
+  "short_name": "Kantahan",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#140b26",
+  "theme_color": "#140b26",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

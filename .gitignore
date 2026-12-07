@@ -1,0 +1,21 @@
+# Kantahan source repo (private). Never commit the signing key, its password or the family's data.
+android/kantahan.keystore
+android/keystore-password.txt
+android/build/
+*.keystore
+*.jks
+
+# runtime data: queue, favorites, play counts, YouTube cache, custom songs
+data/*
+!data/custom-songs.example.json
+
+# your own song files
+media/*
+!media/README.txt
+
+# build outputs (official builds go to the public updates repo as GitHub Releases)
+Kantahan.apk
+Kantahan.apk.idsig
+Kantahan.apk.json
+*.tar.gz
+node_modules/

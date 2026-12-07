@@ -1,0 +1,17 @@
+services:
+  kantahan:
+    build: .
+    container_name: kantahan
+    restart: unless-stopped
+    # Host networking lets the app show your server's real LAN address on the TV QR code (Linux hosts).
+    # On Docker Desktop (Windows/Mac) remove this line, uncomment "ports" and set PUBLIC_URL below.
+    network_mode: host
+    # ports:
+    #   - "8080:8080"
+    environment:
+      - PORT=8080
+      # - PUBLIC_URL=http://192.168.1.50:8080
+      # - YOUTUBE_API_KEY=your-key-here
+    volumes:
+      - ./media:/app/media
+      - ./data:/app/data
