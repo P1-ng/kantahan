@@ -26,6 +26,17 @@ $tag = "v$($info.versionName)"
 Write-Host "publishing $tag ($($info.versionCode)) to $repo"
 gh release create $tag $apk "$apk.json" --repo $repo --title "Kantahan $($info.versionName)" --notes "Kantahan app $($info.versionName) (versionCode $($info.versionCode)). Phones update to this automatically." --latest
 if ($LASTEXITCODE -ne 0) { throw "gh release create failed" }
-# check what phones will see
+# check what phones will see. GitHub's "latest" download can keep serving the previous APK for a few
+# minutes after the version file already says the new one (phones then refuse the mismatched download
+# and retry later), so wait until the latest APK itself matches this build.
 $seen = Invoke-RestMethod "$($online.TrimEnd('/'))/Kantahan.apk.json"
-Write-Host "online now offers: $($seen.versionName) ($($seen.versionCode))"
+Write-Host "online version file: $($seen.versionName) ($($seen.versionCode))"
+$tmp = Join-Path $env:TEMP 'kantahan-latest-check.apk'
+for ($i = 0; $i -lt 30; $i++) {
+  Invoke-WebRequest "$($online.TrimEnd('/'))/Kantahan.apk" -OutFile $tmp -UseBasicParsing
+  if ((Get-FileHash $tmp -Algorithm SHA256).Hash.ToLower() -eq $hash) { Write-Host "online APK matches this build - phones can update now"; break }
+  if ($i -eq 0) { Write-Host "waiting for GitHub to serve the new APK at the latest address..." }
+  Start-Sleep 20
+}
+if ($i -ge 30) { Write-Warning "GitHub still serves an older APK at the latest address after 10 minutes; phones will retry later" }
+Remove-Item $tmp -ErrorAction SilentlyContinue
