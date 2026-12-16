@@ -61,6 +61,9 @@
   #cornerQr .cq-cap { font-size: 1.38vw; font-weight: 700; color: var(--accent); margin-top: .41vw; line-height: 1.2; }
   #cornerQr .cq-url { font-size: 2.43vw; font-weight: 700; color: var(--text); margin-top: .24vw; line-height: 1.1; letter-spacing: -.02em;
     overflow-wrap: break-word; word-wrap: break-word; }
+  /* the corner QR slides off the right edge between its 10-second appearances (tv.js qrCycleFor) */
+  #cornerQr { transition: transform .7s cubic-bezier(.2,.8,.2,1), opacity .7s; -webkit-transition: -webkit-transform .7s, opacity .7s; }
+  #cornerQr.tucked { transform: translateX(calc(100% + 4vw)); -webkit-transform: translateX(120%); opacity: 0; pointer-events: none; }
   @media (orientation: portrait) { #cornerQr { display: none !important; } }
   #panelBtn { font: inherit; font-weight: 800; color: #1a0f00; background: var(--accent); border: 0; border-radius: 99px; cursor: pointer;
     box-shadow: 0 4px 16px rgba(0,0,0,.45); } /* no z-index: like the QR, it stays behind the score / start screens */

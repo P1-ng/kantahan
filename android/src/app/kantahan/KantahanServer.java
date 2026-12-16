@@ -497,22 +497,41 @@ public class KantahanServer {
     }
 
     /** Read a video's YouTube page (not the video) to learn its best quality and whether it may play embedded. */
+    /**
+     * Embed permission comes from YouTube's oEmbed service first: 401 = the owner turned off playback on other
+     * sites, 404 = the video is gone. It keeps answering when YouTube throttles full watch pages (HTTP 429).
+     * A throttled or failed check is never remembered, so it is asked again later.
+     */
     private Map<String, Object> probeVideo(String id) {
         synchronized (ytLock) {
             Map<String, Object> known = Json.obj(Json.obj(ytCache.get("__probe")).get(id));
-            if (known != null && System.currentTimeMillis() - num(known.get("at"), 0) < 30L * 24 * 3600 * 1000) return known;
+            if (known != null && num(known.get("v"), 0) == 2 && System.currentTimeMillis() - num(known.get("at"), 0) < 30L * 24 * 3600 * 1000) return known;
         }
+        boolean embed = true, sure = false;
+        long best = 0;
         try {
-            String html = httpGet("https://www.youtube.com/watch?v=" + id, 8000);
-            long best = 0;
-            Matcher m = Pattern.compile("\"qualityLabel\":\"(\\d+)p").matcher(html);
-            while (m.find()) best = Math.max(best, Long.parseLong(m.group(1)));
-            Map<String, Object> info = Json.map("q", best, "embed", !html.contains("\"playableInEmbed\":false"), "at", System.currentTimeMillis());
-            synchronized (ytLock) { Json.obj(ytCache.get("__probe")).put(id, info); }
-            return info;
-        } catch (Exception e) {
-            return Json.map("q", 0L, "embed", true, "at", 0L);
+            HttpURLConnection c = (HttpURLConnection) new URL("https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=" + id).openConnection();
+            c.setConnectTimeout(8000);
+            c.setReadTimeout(8000);
+            try {
+                int code = c.getResponseCode();
+                if (code == 401 || code == 403 || code == 404) { embed = false; sure = true; }
+                else if (code == 200) sure = true;
+            } finally { c.disconnect(); }
+        } catch (Exception ignore) { /* fall back to the watch page */ }
+        if (embed) {
+            try { // quality (and a second embed check) from the watch page, when YouTube serves it
+                String html = httpGet("https://www.youtube.com/watch?v=" + id, 8000);
+                Matcher m = Pattern.compile("\"qualityLabel\":\"(\\d+)p").matcher(html);
+                boolean any = false;
+                while (m.find()) { best = Math.max(best, Long.parseLong(m.group(1))); any = true; }
+                if (html.contains("\"playableInEmbed\":false")) embed = false;
+                if (any || html.contains("\"playableInEmbed\":true")) sure = true;
+            } catch (Exception ignore) { /* throttled or offline: unknown */ }
         }
+        Map<String, Object> info = Json.map("q", best, "embed", embed, "at", sure ? System.currentTimeMillis() : 0L, "v", 2L);
+        if (sure) synchronized (ytLock) { Json.obj(ytCache.get("__probe")).put(id, info); }
+        return info;
     }
 
     private static final Pattern KARAOKE_WORDS = Pattern.compile("karaoke|videoke|minus ?one|instrumental|lyrics|sing ?along", Pattern.CASE_INSENSITIVE);

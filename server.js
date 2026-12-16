@@ -270,25 +270,35 @@ async function ytSearch(q) {
 // Look at a video's YouTube page (not the video itself) to learn its best quality
 // and whether the uploader allows it to play inside other sites ("embeds").
 if (!ytCache.__probe) ytCache.__probe = {};
+// Embed permission comes from YouTube's oEmbed service first: it answers 401 when the owner turned off
+// playback on other sites and 404 when the video is gone, and it keeps answering when YouTube throttles
+// full watch pages (HTTP 429). A throttled or failed check is never remembered, so it is asked again later.
 async function probeVideo(id) {
   const known = ytCache.__probe[id];
-  if (known && Date.now() - known.at < 30 * 24 * 3600 * 1000) return known;
+  if (known && known.v === 2 && Date.now() - known.at < 30 * 24 * 3600 * 1000) return known;
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), 8000);
+  let embed = true, sure = false, q = 0;
   try {
-    const res = await fetch('https://www.youtube.com/watch?v=' + id, { signal: ctrl.signal, headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+cb; SOCS=CAI' } });
-    const html = await res.text();
-    const labels = [...html.matchAll(/"qualityLabel":"(\d+)p/g)].map(m => +m[1]);
-    const info = {
-      q: labels.length ? Math.max(...labels) : 0,              // 0 = unknown
-      embed: !/"playableInEmbed":false/.test(html),           // unknown counts as allowed
-      at: Date.now()
-    };
-    ytCache.__probe[id] = info;
-    return info;
-  } catch (e) {
-    return { q: 0, embed: true, at: 0 };
-  } finally { clearTimeout(timer); }
+    try {
+      const o = await fetch('https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=' + id, { signal: ctrl.signal });
+      if (o.status === 401 || o.status === 403 || o.status === 404) { embed = false; sure = true; }
+      else if (o.ok) sure = true;
+    } catch (e) { /* fall back to the watch page */ }
+    if (embed) { // quality (and a second embed check) from the watch page, when YouTube serves it
+      const res = await fetch('https://www.youtube.com/watch?v=' + id, { signal: ctrl.signal, headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+cb; SOCS=CAI' } });
+      if (res.ok) {
+        const html = await res.text();
+        const labels = [...html.matchAll(/"qualityLabel":"(\d+)p/g)].map(m => +m[1]);
+        q = labels.length ? Math.max(...labels) : 0;          // 0 = unknown
+        if (/"playableInEmbed":false/.test(html)) embed = false;
+        if (labels.length || /"playableInEmbed":true/.test(html)) sure = true;
+      }
+    }
+  } catch (e) { /* unknown: allowed for now, not remembered */ } finally { clearTimeout(timer); }
+  const info = { q, embed, at: sure ? Date.now() : 0, v: 2 };
+  if (sure) ytCache.__probe[id] = info;
+  return info;
 }
 
 const KARAOKE_WORDS = /karaoke|videoke|minus ?one|instrumental|lyrics|sing ?along/i;
