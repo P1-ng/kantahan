@@ -1,0 +1,61 @@
+# Kantahan patch notes
+
+Newest first. Each official release (phone app + PC / home server) gets a section here;
+`android/publish-update.ps1` copies that section into the GitHub release and the updates repo.
+Staged changes collect under **Unreleased** and become the next version's notes when it is released.
+
+## Unreleased
+
+## 1.26 — 2026-12-17
+
+- **117 new songs in Kanta** (#10975–#11091), now 1,091 songs. Picked from 2026's most-sung karaoke
+  lists (Singa US and Canada, KaraFun, Time Out) and Filipino videoke favorites (PEP.ph, Singa Tagalog,
+  Timezone PH, Newport, Kubo). Examples: Sweet Caroline, Bohemian Rhapsody, Mr. Brightside, Golden,
+  APT., Luha, Basang-Basa sa Ulan, Dadalhin, Kilometro, Bulong, Lifetime.
+- **TV corner QR peeks instead of staying up:** it slides in from the right for 10 seconds when each
+  song starts, hides for 1 minute, then shows for 10 seconds again, and so on. ＋ Kanta stays visible.
+- **Fewer "can't play here" hiccups:** videos whose owners don't allow playback inside other apps are
+  now spotted reliably, even when YouTube is slowing down requests, so they aren't picked first.
+
+## 1.25 — 2026-12-08
+
+- **Checks for updates the moment the app opens,** and every time you come back to it. No more
+  10-minute wait between checks. (It still never installs in the middle of a song.)
+- New priority channel: **Zoom Karaoke Official**.
+
+## 1.24 — 2026-12-08
+
+- **Smaller TV corner QR** (90% of the previous size), still under ＋ Kanta.
+- **No jazz versions:** "Smooth Jazz Karaoke" and other jazz re-arrangements are skipped for Kanta and
+  Jam, unless the song or singer itself is jazz.
+- Blacklisted channel: Tolets Duets.
+
+## 1.23 — 2026-12-07
+
+- **Online updates:** the phone app now also updates from GitHub, so it works away from home and when
+  the PC is off. Every download is checked against its fingerprint before installing.
+- **Removing a song from the Pila shows on the TV,** e.g. "🗑 Ken tinanggal: Anak (idinagdag ni Maria)".
+- Channel list: new priority channels (Soon Best Karaoke, All This Audiokey, KaraoKeysPH) and newly
+  blacklisted ones (JBC Karaoke, Kopa Kopi Karaoke, CoversPH).
+
+## 1.22 — 2026-12-03
+
+- **Songs YouTube blocks on phones:** the app remembers videos refused on phones, searches wider for
+  another karaoke upload, and shows a clear message if none plays ("i-play sa TV o PC").
+- **Karaoke-only picks:** no tutorials, piano or guitar covers, or plain instrumentals; the title must
+  say karaoke, videoke or sing-along. Also fixes the phone app picking videos "blind" when YouTube
+  sent an unreadable page.
+- **TV ＋ Kanta menu:** tapping outside it closes it, like ✕ Isara.
+
+## Before 1.22 (December 1–3, 2026)
+
+The first versions built the app itself:
+
+- Song list (Kanta) with OPM classics to new OPM and English hits, by number, category and genre;
+  YouTube search; your own song files; the Pila with who added each song and when.
+- TV screen with banner, "susunod" ticker, score after each song, 🏁 finish with score, and a QR for
+  phones; lyrics view on phones that follows the TV; ＋ Kanta while a song plays.
+- 🎶 Jam (original recordings), ⭐ Favorites per singer, 🔥 Most Played, frozen search bar.
+- About popup (developer Ping, version, video quality 480p–1080p, check for updates).
+- Android app that runs its own server and updates itself from the PC.
+- channels.txt: favorite karaoke channels searched first, blacklisted channels never used.
