@@ -109,7 +109,7 @@ public class MainActivity extends Activity {
             }
             return;
         }
-        if (tries > 100) {
+        if (tries > 600) { // a minute: a slow TV box needs a while to load the whole songbook
             status.setText("Hindi masimulan ang Kantahan.\n" + (ServerService.startError == null ? "" : ServerService.startError));
             return;
         }

@@ -189,6 +189,20 @@ public class KantahanServer {
     private volatile Map<String, Object> catalog = Json.map("categories", new ArrayList<>(), "genres", new ArrayList<>(), "songs", new ArrayList<>());
     private volatile Map<Long, Map<String, Object>> catalogByNo = new HashMap<>();
     private Map<String, Object> baseCatalog; // from assets, parsed once
+    private byte[] catalogGzip;              // /api/catalog, ready to send (thousands of songs, so built once)
+
+    // Song numbers: the built-in list is 10001-20000, then carries on at 30001, because 20001-30000 belongs to
+    // the songs people save themselves (custom-songs.json). Numbers never change once released.
+    static long songNo(int i) { return i < 10000 ? 10001L + i : 20001L + i; }
+
+    private synchronized byte[] catalogGzip() throws IOException {
+        if (catalogGzip == null) {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            try (java.util.zip.GZIPOutputStream gz = new java.util.zip.GZIPOutputStream(bo)) { gz.write(Json.stringify(catalog).getBytes(StandardCharsets.UTF_8)); }
+            catalogGzip = bo.toByteArray();
+        }
+        return catalogGzip;
+    }
 
     private synchronized void loadCatalog() {
         if (baseCatalog == null) {
@@ -199,8 +213,8 @@ public class KantahanServer {
         List<Object> songs = new ArrayList<>();
         List<Object> base = nz(Json.arr(baseCatalog.get("songs")));
         for (int k = 0; k < base.size(); k++) {
-            Map<String, Object> s = new LinkedHashMap<>(Json.obj(base.get(k)));
-            s.put("no", (long) (10001 + k));
+            Map<String, Object> s = Json.obj(base.get(k)); // numbered in place: no second copy of a very long list
+            s.put("no", songNo(k));
             songs.add(s);
         }
         Object raw = readJsonFile(customFile);
@@ -209,7 +223,7 @@ public class KantahanServer {
             boolean has = false;
             for (Object c : cats) if ("custom".equals(Json.obj(c).get("id"))) has = true;
             if (!has) cats.add(Json.map("id", "custom", "name", "💾 Mga Idinagdag", "lang", "mix"));
-            for (int k = 0; k < custom.size(); k++) {
+            for (int k = 0; k < Math.min(custom.size(), 10000); k++) {
                 Map<String, Object> s = new LinkedHashMap<>();
                 s.put("cat", "custom");
                 s.putAll(Json.obj(custom.get(k)));
@@ -222,6 +236,7 @@ public class KantahanServer {
         Object genres = baseCatalog.get("genres");
         catalog = Json.map("categories", cats, "genres", genres == null ? new ArrayList<>() : genres, "songs", songs);
         catalogByNo = byNo;
+        catalogGzip = null;
         log.i("Catalog: " + songs.size() + " songs (" + custom.size() + " custom)");
     }
 
@@ -777,7 +792,8 @@ public class KantahanServer {
             String t = Json.str(results.get(k).get("title"));
             boolean rough = Boolean.TRUE.equals(results.get(k).get("rough"));
             // karaoke: karaoke videos of this song only (no tutorials, covers or plain instrumentals)
-            if (!"original".equals(mode) && (!isKaraokeResult(results.get(k)) || titleFit(t, wantTitle, wantArtist) >= 50)) continue;
+            // singer not named in the title: only a close title match, or "Landlord" plays "Let's Lynch the Landlord"
+            if (!"original".equals(mode) && (!isKaraokeResult(results.get(k)) || titleFit(t, wantTitle, wantArtist) >= (artistFits(t, wantArtist) ? 50 : 13))) continue;
             if (jazzVersion(t, wantTitle, wantArtist)) continue; // no jazz versions
             if ("original".equals(mode) && rough && anyReal) continue; // Jam: real titles beat guessed ones
             ranked.add(new Object[]{results.get(k), rankResult(results.get(k), k, mode, wantTitle, wantArtist)});
@@ -1411,7 +1427,16 @@ public class KantahanServer {
                     "server", "phone", "songs", (long) Json.arr(catalog.get("songs")).size(), "developer", "Ping", "appVersion", appVersion));
             return;
         }
-        if (p.equals("/api/catalog") && get) { json(out, 200, catalog); return; }
+        if (p.equals("/api/catalog") && get) {
+            String ae = r.headers.get("accept-encoding");
+            if (ae == null || !ae.contains("gzip")) { json(out, 200, catalog); return; }
+            Map<String, String> h = new HashMap<>();
+            h.put("Cache-Control", "no-store");
+            h.put("Content-Encoding", "gzip");
+            send(out, 200, "application/json; charset=utf-8", catalogGzip(), h, r);
+            return;
+        }
+        if (p.equals("/api/song") && get) { json(out, 200, Json.map("song", catalogByNo.get(num(r.query.get("no"), -1)))); return; }
         if (p.equals("/api/local") && get) {
             scanLocal("1".equals(r.query.get("refresh")));
             List<Object> files = new ArrayList<>();

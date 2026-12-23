@@ -1,112 +1,123 @@
-# 🎤 Kantahan — Home Karaoke
+# 🎤 Kantahan: free home karaoke
 
-A videoke you host at home. The **TV is the stage**, and every **phone or PC on your Wi-Fi is a remote** for picking songs. It includes a built-in list of 974 OPM and English songs, from classics to new hits, across all genres. You can also search YouTube for any other song, or play your own karaoke files.
+**Turn any TV and a few phones into a videoke.** The TV is the stage, and every phone on your Wi-Fi is a songbook and remote. Scan the QR code, pick a song, sing.
 
-- No install step besides Node.js. There are no npm packages.
-- Runs on any home server: a Windows PC, a Linux box, a Raspberry Pi, a NAS with Docker.
-- Works in any modern browser: Android phones, Windows PCs, and smart-TV browsers (Samsung, LG, Android TV / Google TV).
+Kantahan runs on your own Windows PC, Linux server or Android phone. No account, no ads of its own, no subscription. It was made for Filipino family gatherings, so it knows its OPM: 50,083 songs from classics and banda to bagong OPM, plus English hits across every genre.
 
-## Start it
+## ⬇️ Download
 
-### Windows (PC as the server)
-1. Install Node.js LTS from https://nodejs.org.
-2. Double-click `start-windows.bat`.
-3. The first time, Windows asks whether to allow Node.js on networks. Allow it on **Private networks**.
+| Your device | Download | How to install |
+|---|---|---|
+| **Windows** 10 / 11 (64-bit) | [**Kantahan-Setup.exe**](https://github.com/P1-ng/kantahan/releases/latest/download/Kantahan-Setup.exe) | Run it and click Install. No admin rights needed |
+| **Windows**, no install | [Kantahan-Portable.zip](https://github.com/P1-ng/kantahan/releases/latest/download/Kantahan-Portable.zip) | Unzip anywhere (a USB stick works) and open `Kantahan.exe` |
+| **Android** 7+ phone, tablet or TV box | [**Kantahan.apk**](https://github.com/P1-ng/kantahan/releases/latest/download/Kantahan.apk) | Open the file and allow the install |
+| **Linux** server, NAS, Raspberry Pi | [**kantahan-linux.tar.gz**](https://github.com/P1-ng/kantahan/releases/latest/download/kantahan-linux.tar.gz) | [Docker or Node.js, below](#linux) |
 
-If phones can't connect, run this once in an **admin** PowerShell:
+You need it on **one** device only. Everyone else just opens a web page. [What's new](CHANGELOG.md) · [All releases](https://github.com/P1-ng/kantahan/releases)
 
-```powershell
-New-NetFirewallRule -DisplayName "Kantahan Karaoke" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private
-```
+> **Only download Kantahan from this page.** Copies from other sites or chat groups may have been changed. See [Is my copy genuine?](SECURITY.md)
 
-If you clicked "Cancel" on that first Windows prompt, Windows saved **Block** rules for Node.js, and block rules win over allow rules. Switch them to Allow (admin PowerShell):
+## What it does
+
+- **Songbook of 50,083 numbered songs.** Search by title, singer or number, or browse by category and genre. You can also search all of YouTube and save what you find.
+- **Finds the karaoke version for you.** It looks in good karaoke channels first and skips tutorials, covers and videos that can't be played.
+- **TV stage** with the singer's name, who's next, a videoke-style score, and a QR code for joining.
+- **Lyrics on your phone**, in sync with the TV.
+- **🎶 Jam** plays the original recording instead of the karaoke version.
+- **⭐ Favorites** for each singer, **🔥 Most Played**, and a shared queue (Pila) that anyone can add to.
+- **Your own karaoke files** (mp4, webm, mp3) play too, even without internet.
+
+## How to use it
+
+1. Open Kantahan on the PC, phone or server.
+2. On the TV, open the address it shows, ending in `/tv`. A PC connected by HDMI works, and so does a smart TV's web browser. Press OK once to start.
+3. On the phones, connect to the **same Wi-Fi** and scan the QR code on the TV.
+4. Type your name, tap **＋** on a song, and sing.
+
+No TV? Tap **🎬 Lyrics** on a phone or laptop, and that screen plays the song with sound.
+
+<details>
+<summary><b>More tips</b></summary>
+
+- **＋** adds a song to the end of the queue. **⏭** plays it next.
+- Every song has a number, like a videoke machine. Type it on the TV remote and press OK.
+- **🏁** ends the song now and still shows the score. The score is random and just for fun.
+- On phones, use Chrome's ⋮ → *Add to Home screen* for an app icon.
+- **💾 I-save** on a YouTube result adds it to your own numbered list (20001 and up).
+- To change which karaoke channels are preferred or never used, edit `channels.txt`.
+</details>
+
+## Windows
+
+The first time, Windows asks whether **Node.js** may use the network. Allow it on **Private networks**, or phones can't join. Node.js is included; you don't install it yourself.
+
+Kantahan stays in the system tray, near the clock. Right-click it for the TV screen, the phone address, your karaoke files folder, updates, and exit.
+
+Windows may show "Windows protected your PC", because the app isn't signed with a paid certificate. Choose **More info → Run anyway** if you downloaded it from this page.
+
+<details>
+<summary><b>Phones can't connect?</b></summary>
+
+Check that the PC and phones are on the same Wi-Fi and that the network is set to **Private** in Windows. If you clicked Cancel on the network question, Windows saved a block. Undo it in an **administrator** PowerShell:
 
 ```powershell
 Get-NetFirewallRule -DisplayName "Node.js JavaScript Runtime" | Where-Object Action -eq Block | Set-NetFirewallRule -Action Allow
 ```
+</details>
 
-### Linux home server
-Copy `kantahan-linux.tar.gz` to the server, then:
+## Android
+
+The phone runs the whole karaoke by itself, with no PC. Others join the address shown in the notification, on the same Wi-Fi or on the phone's hotspot. Tap **📺 TV** to use the phone as the stage. On an Android TV box it opens the stage directly.
+
+The app checks this page for new versions each time it opens, and Android asks before installing one.
+
+Some songs don't play on phones because their owners only allow them on computers. Kantahan looks for another version, and tells you if there is none.
+
+## Linux
 
 ```bash
-tar -xzf kantahan-linux.tar.gz
-cd kantahan
+curl -LO https://github.com/P1-ng/kantahan/releases/latest/download/kantahan-linux.tar.gz
+tar -xzf kantahan-linux.tar.gz && cd kantahan
 ```
 
-Then pick one:
+- **Docker:** `docker compose up -d --build`
+- **Node.js 18 or newer:** `sudo sh install-service.sh` starts it on every boot, or `sh start.sh` to just try it.
 
-- **Docker** (easiest, works with any Node version on the host): `docker compose up -d --build`. It restarts on boot by itself.
-- **Node.js 18+ installed:** `sudo sh install-service.sh` sets it up as a service that starts on every boot. It also opens the port in `ufw` if that firewall is on. To try it once without installing, run `sh start.sh`.
+Then open `http://<server-ip>:8080`, and `http://<server-ip>:8080/tv` on the TV.
 
-Check your Node version with `node -v`. Ubuntu 22.04's built-in Node is too old; use Docker there or install Node 20 from nodejs.org.
-
-### Any machine with Node.js 18+
-```bash
-node server.js
-```
-
-The console prints the address, for example `http://192.168.1.50:8080`.
-
-### Android phone or Android TV box as the server (no PC needed)
-Install `Kantahan.apk` (see below). Open **Kantahan**. The phone runs the whole karaoke itself and shows the song picker, and a notification shows the address the others should open (e.g. `http://192.168.1.23:8080`).
-
-- Other phones, laptops and the TV join that address on the **same Wi-Fi**, or connect to the phone's **hotspot**. The TV page is `/tv`.
-- To use the phone itself as the stage, tap **📺 TV** in the app (it goes landscape, fullscreen). On an Android TV / Google TV box, the app opens the stage directly.
-- It keeps running in the background while the notification shows. Tap **Stop** in the notification to turn it off.
-- YouTube still needs internet (Wi-Fi or mobile data). Your own karaoke files go in `Android/data/app.kantahan/files/media` on the phone (copy them over USB from a PC).
-- Songs saved with 💾 and the queue are stored on that phone, separate from the PC server.
-
-**Installing the APK:** copy `Kantahan.apk` to the phone and tap it. Android asks once to allow installing from that app (Files / Chrome / Messenger); allow it, then **Install**. Play Protect may warn that the app is unknown; choose **Install anyway**. To update later, install the new APK over the old one. It must be signed with the same key (`android/kantahan.keystore`), so keep that file and `android/keystore-password.txt` safe and private.
-
-**Rebuilding the APK** after changing the pages or song list: `powershell -File android\build-apk.ps1` (needs the JDK + Android SDK in `E:\AndroidTools`).
-
-**Automatic updates (v1.2+):** every build raises the version number and puts `Kantahan.apk` + `Kantahan.apk.json` next to `server.js`. Any Kantahan server (PC or Linux) that has those two files offers the update at `/api/app/version`. When the app opens on a phone, it checks the server's address from build time; if that changed, it searches the Wi-Fi. If there's a newer version, it downloads it and Android asks **Update?** (one tap; Android doesn't allow silent updates). The first time, Android asks you to allow Kantahan to install apps. If someone is singing, it waits until the next time the app is opened. To point the apps at a different server, build with `-UpdateUrl http://<server-ip>:8080`.
-
-## Use it
-
-| Device | Open | What it does |
-|---|---|---|
-| Smart TV / TV box / PC on the TV | `http://<server-ip>:8080/tv` | The stage: plays the songs and shows a QR code, the singer's name, who's next, and the score |
-| Phones, tablets, laptops | `http://<server-ip>:8080` (or scan the QR on the TV) | Pick songs, reorder the queue, pause, skip, change the volume |
-
-- On the TV, press **OK** (or click) once to start. Browsers block sound until you do. Tap the screen (or press **F**) for the **⛶ Fullscreen** button.
-- **🎬 Lyrics** (bottom bar of the remote) opens the karaoke video full-screen on that phone or PC. It's muted and stays in sync with the TV, so the singer can read the lyrics up close. If no TV screen is open, the Lyrics screen plays the song with sound, so one laptop or phone can do everything.
-- **Song numbers:** every song in the list has a number, like a videoke machine (10001…). Type it with the TV remote's number keys and press OK to queue it.
-- **＋** adds the song to the end of the queue. **⏭** makes it play next.
-- **Score:** after each song a videoke-style score appears. It's for fun and random; it doesn't listen to your singing. You can turn it off in the queue panel.
-- **Phones:** in Chrome, use ⋮ → *Add to Home screen* to get an app icon.
-- **Android TV / Google TV:** use a browser app such as TV Bro or Chrome. On Samsung or LG, use the built-in Internet / Web Browser app and bookmark the `/tv` page.
-
-## Where songs come from
-
-1. **Built-in list** (`catalog/songs.json`): 974 numbered songs, OPM (classics, banda, 2000s–2010s, bagong OPM, Pasko) and English (classics, 2000s–2010s, new hits, Christmas), each tagged with a genre (ballad, pop, rock, R&B, dance, rap, country, reggae, folk, standards, novelty). Filter by OPM/English, category, and genre in the remote. When a song is queued, the server searches YouTube for a karaoke version and plays it on the TV. If a video can't be embedded, it tries the next result.
-2. **YouTube tab:** search for any song. "Karaoke versions lang" adds the word *karaoke* to your search.
-3. **Files tab:** put your own `.mp4` / `.webm` / `.mp3` karaoke files in the `media` folder, named `Artist - Title.mp4`. These play even without internet.
-
-### Save YouTube finds to the numbered list
-In the **YouTube** tab, tap **💾 I-save** on a result. Check the title and artist (filled in from the YouTube title; ⇄ swaps them), pick OPM/English, genre and category, and save. The song gets the next number from 20001, is pinned to that exact video, and appears in every phone's **Kanta** list right away (and works with TV-remote number entry). Saving the same video twice just shows its existing number.
-
-### Add your own songs to the numbered list by hand
-Copy `data/custom-songs.example.json` to `data/custom-songs.json` and add entries. They get numbers 20001+ under the **Custom** category, and the server reloads the file on save. To pin a song to a specific YouTube video, add `"yt": "<11-char video id>"`.
-
-### More reliable YouTube search (optional)
-By default the server reads YouTube's normal search page. If YouTube changes that page and search stops working, get a free **YouTube Data API key** from Google Cloud and start the server with it:
-
-```powershell
-$env:YOUTUBE_API_KEY = "your-key"; node server.js
-```
-
-## Settings (environment variables)
+<details>
+<summary><b>Settings (environment variables)</b></summary>
 
 | Variable | Default | Meaning |
 |---|---|---|
 | `PORT` | `8080` | Web port |
-| `MEDIA_DIR` | `./media` | Folder for your own karaoke files |
-| `DATA_DIR` | `./data` | Saved queue, history, YouTube match cache, custom songs |
-| `PUBLIC_URL` | auto | Address shown on the TV QR code, if auto-detect picks the wrong network card |
-| `YOUTUBE_API_KEY` | none | Use the official YouTube API for search |
+| `HOST` | `0.0.0.0` | Address to listen on (`127.0.0.1` = this computer only) |
+| `MEDIA_DIR` | `./media` | Your own karaoke files, named `Artist - Title.mp4` |
+| `DATA_DIR` | `./data` | Queue, favorites, play counts and saved songs |
+| `PUBLIC_URL` | automatic | Address shown in the QR code, if the automatic one is wrong |
+| `YOUTUBE_API_KEY` | none | Use the official YouTube API for searches |
+</details>
 
-## Notes
-- No lyrics or music are bundled. Videos stream from YouTube, which needs internet, or come from your own files.
-- There's no login. Anyone on your Wi-Fi can queue songs. Don't expose this port to the internet.
-- The queue survives restarts (`data/state.json`).
+## Good to know
+
+- **Songs come from YouTube**, so you need internet, and YouTube may show its own ads. Kantahan includes no music, lyrics or videos.
+- **Not every song has a karaoke version.** The popular ones nearly always do. The songbook also lists whole albums, and many of those deeper tracks have none on YouTube. Kantahan then says so and moves to the next song; try it in 🎶 Jam instead.
+- **Home networks only.** There is no login, so don't open its port to the internet.
+
+## Building from source
+
+The server and web pages are plain JavaScript with no packages to install: `node server.js`.
+
+| | |
+|---|---|
+| Android | `android\build-apk.ps1` (JDK 17 and the Android SDK) |
+| Windows | `windows\build-windows.ps1 -Version 1.0` (only needs Windows and Node.js) |
+| Linux | `linux\build-linux.ps1` |
+
+Bug reports and ideas are welcome in [Issues](https://github.com/P1-ng/kantahan/issues). Only the owner can publish releases.
+
+## License
+
+Copyright © 2026 Ping. Kantahan is a nonprofit project, free for any **noncommercial** use under the [PolyForm Noncommercial License 1.0.0](LICENSE.md). You may use, change and share it, but not sell it or use it to make money. Bundled software is listed in [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md).
+
+Kantahan isn't affiliated with YouTube, Google or any artist. Songs, videos and names belong to their owners.

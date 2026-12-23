@@ -1,10 +1,24 @@
 # Kantahan patch notes
 
 Newest first. Each official release (phone app + PC / home server) gets a section here;
-`android/publish-update.ps1` copies that section into the GitHub release and the updates repo.
+`android/publish-update.ps1` copies that section into the GitHub releases.
 Staged changes collect under **Unreleased** and become the next version's notes when it is released.
 
 ## Unreleased
+
+## 1.27 — 2026-12-23
+
+- **A much bigger songbook: 50,083 songs.** Every artist already in the list now has their full
+  songbook, not just the big hits. Existing song numbers stay the same. Many deep album tracks have no
+  karaoke video on YouTube; Kantahan then says so and moves on. Try those in 🎶 Jam.
+- **Kantahan for Windows:** a normal installer (`Kantahan-Setup.exe`) and a portable version
+  (`Kantahan-Portable.zip`). Nothing else to install. It sits in the system tray, with shortcuts to the
+  TV screen, the phone address and your karaoke files.
+- **Kantahan is now public** at [github.com/P1-ng/kantahan](https://github.com/P1-ng/kantahan), free for
+  noncommercial use, with every download in one place. The phone app now gets its updates from there.
+- **Safer downloads:** only the owner can publish a version, and each release lists checksums.
+- **Fewer wrong matches:** a video that doesn't name the singer must match the title closely.
+- The song list opens fast on phones and older TVs, even at this size.
 
 ## 1.26 — 2026-12-17
 

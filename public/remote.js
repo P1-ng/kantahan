@@ -139,7 +139,8 @@
     for (var i = 0; i < all.length; i++) all[i].classList.toggle('active', all[i] === b);
     renderCatalog();
   });
-  $('catSearch').addEventListener('input', renderCatalog);
+  var catTimer = null;
+  $('catSearch').addEventListener('input', function () { clearTimeout(catTimer); catTimer = setTimeout(renderCatalog, 120); });
   $('genre').addEventListener('change', renderCatalog);
 
   function renderCatalog() {
@@ -156,17 +157,32 @@
       return true;
     });
     if (!list.length) {
+      catShown = []; catDrawn = 0;
       $('catList').innerHTML = '<li class="empty">Walang nahanap' + (q ? ' para sa “' + esc(q) + '”. <br><button class="btn primary" id="toYt" style="margin-top:12px">I-search sa YouTube</button>' : '.') + '</li>';
       var b = $('toYt'); if (b) b.onclick = function () { $('ytSearch').value = q; setTab('youtube'); searchYt(); };
       return;
     }
-    $('catList').innerHTML = list.map(function (s) {
+    catShown = list; catDrawn = 0;
+    $('catList').innerHTML = '';
+    drawMore();
+  }
+  // the list can hold thousands of songs, so draw a page at a time as the person scrolls
+  var catShown = [], catDrawn = 0, CAT_PAGE = 120;
+  function drawMore() {
+    if (catDrawn >= catShown.length) return;
+    var part = catShown.slice(catDrawn, catDrawn + CAT_PAGE);
+    catDrawn += part.length;
+    $('catList').insertAdjacentHTML('beforeend', part.map(function (s) {
       var star = jamMode ? { key: 'c:' + s.no + ':o', ref: { type: 'catalog', no: s.no, version: 'original' } }
                          : { key: 'c:' + s.no, ref: { type: 'catalog', no: s.no } };
       return '<li class="row"><span class="no' + (jamMode ? ' jam' : '') + '">' + (jamMode ? '🎶' : '') + s.no + '</span><div class="info"><div class="t">' + esc(s.title) + '</div><div class="a">' + esc(s.artist) + (genreNames[s.g] ? ' · ' + esc(genreNames[s.g]) : '') + '</div></div>' +
         rowActs('data-no="' + s.no + '"', star) + '</li>';
-    }).join('');
+    }).join(''));
   }
+  window.addEventListener('scroll', function () {
+    if ($('pane-catalog').classList.contains('hidden')) return;
+    if (window.innerHeight + window.pageYOffset > document.documentElement.scrollHeight - 1500) drawMore();
+  }, { passive: true });
   $('catList').addEventListener('click', function (e) {
     var b = e.target.closest('button[data-no]'); if (!b) return;
     var p = { type: 'catalog', no: Number(b.getAttribute('data-no')) };

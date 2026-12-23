@@ -45,7 +45,7 @@ public final class Json {
         if (s.charAt(i) == '}') { i++; return m; }
         while (true) {
             ws();
-            String k = string();
+            String k = string().intern(); // the song list repeats the same few names tens of thousands of times
             ws();
             if (s.charAt(i) != ':') throw new IllegalArgumentException("Expected : at " + i);
             i++; ws();

@@ -3,7 +3,7 @@
   'use strict';
   var $ = function (id) { return document.getElementById(id); };
   var state = null;
-  var catalogByNo = {};
+  var songByNo = {}; // number -> song, or null if there's no such number (asked one at a time: the list is too big for old TV browsers)
   var started = false;
   var ytReady = false, ytPlayer = null, ytQueuedLoad = null, ytQueuedAt = 0, ytPlayerReady = false, pendingLoad = null;
   var current = null;          // item currently loaded
@@ -98,13 +98,10 @@
       try { new window.QRCode($('qrSmall'), { text: url, width: 256, height: 256, correctLevel: window.QRCode.CorrectLevel.M }); } catch (e) { /* text URL still shows */ }
     }
   });
-  function loadCatalog() {
-    api('/api/catalog').then(function (c) {
-      catalogByNo = {};
-      for (var i = 0; i < c.songs.length; i++) catalogByNo[c.songs[i].no] = c.songs[i];
-    });
+  function findSong(no, cb) {
+    if (songByNo[no] !== undefined) { cb(songByNo[no]); return; }
+    api('/api/song?no=' + no).then(function (r) { songByNo[no] = r.song || null; cb(songByNo[no]); }, function () { cb(undefined); });
   }
-  loadCatalog();
 
   // ------------------------------------------------------------ live state
   function connect() {
@@ -118,7 +115,7 @@
     es.addEventListener('progress', function (e) { followProgress(JSON.parse(e.data)); });
     es.addEventListener('added', function (e) { announceAdded(JSON.parse(e.data)); });
     es.addEventListener('removed', function (e) { announceRemoved(JSON.parse(e.data)); });
-    es.addEventListener('catalog', function () { loadCatalog(); }); // new songs saved from a phone
+    es.addEventListener('catalog', function () { songByNo = {}; }); // new songs saved from a phone
     es.addEventListener('score', function (e) {
       var p = JSON.parse(e.data);
       if (started && !leader() && current && current.id === p.id) showScore(current, null, p.score);
@@ -246,7 +243,7 @@
         if (candidates.length || askedMore === item.id) return; // the live state update already delivered the videos
         candidates = usable(r.videoIds);
         if (!candidates.length && r.videoIds && r.videoIds.length) { allRefused(); return; }
-        if (!candidates.length) { toast('Walang nahanap na karaoke video. Lilipat sa susunod…'); setTimeout(function () { reportEnd(item.id, false); }, 2500); return; }
+        if (!candidates.length) { toast(item.mode === 'original' ? 'Walang nahanap na video. Lilipat sa susunod…' : 'Walang karaoke version ang kantang ito. Subukan sa 🎶 Jam. Lilipat sa susunod…'); setTimeout(function () { reportEnd(item.id, false); }, 4500); return; }
         loadYt(startAt);
       }, function () {
         if (!current || current.id !== item.id || candidates.length) return;
@@ -655,8 +652,12 @@
   function renderNumpad() {
     show($('numpad'), digits.length > 0);
     $('npDigits').textContent = digits;
-    var s = catalogByNo[parseInt(digits, 10)];
-    $('npMatch').textContent = s ? s.title + ' — ' + s.artist : (digits.length >= 5 ? 'Walang ganyang numero' : '');
+    var typed = digits;
+    $('npMatch').textContent = '';
+    if (typed.length >= 5) findSong(parseInt(typed, 10), function (s) {
+      if (digits !== typed || s === undefined) return; // kept typing, or couldn't ask
+      $('npMatch').textContent = s ? s.title + ' — ' + s.artist : 'Walang ganyang numero';
+    });
     clearTimeout(npTimer);
     if (digits) npTimer = setTimeout(function () { digits = ''; renderNumpad(); }, 10000);
   }

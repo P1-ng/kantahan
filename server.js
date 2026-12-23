@@ -7,6 +7,7 @@
  *
  * Env vars (all optional):
  *   PORT              default 8080
+ *   HOST              address to listen on, default 0.0.0.0 (127.0.0.1 = this computer only)
  *   MEDIA_DIR         folder of your own karaoke files (mp4/webm/mp3), default ./media
  *   DATA_DIR          where the queue and caches are saved, default ./data
  *   YOUTUBE_API_KEY   use the official YouTube Data API for search instead of page scraping
@@ -14,6 +15,7 @@
  */
 const http = require('http');
 const fs = require('fs');
+const zlib = require('zlib');
 const path = require('path');
 const os = require('os');
 const crypto = require('crypto');
@@ -59,20 +61,26 @@ function normalize(s) {
 // ---------------------------------------------------------------- catalog
 let catalog = { categories: [], songs: [] };
 let catalogByNo = new Map();
+let catalogBody = null; // /api/catalog, ready to send: { plain, gzip } (thousands of songs, so built once)
+
+// Song numbers: the built-in list is 10001-20000, then carries on at 30001, because 20001-30000 belongs to
+// the songs people save themselves (custom-songs.json). Numbers never change once released.
+function songNo(i) { return i < 10000 ? 10001 + i : 20001 + i; }
 
 function loadCatalog() {
   const base = readJson(CATALOG_FILE, { categories: [], songs: [] });
   const custom = readJson(CUSTOM_CATALOG_FILE, { songs: [] });
   const cats = (base.categories || []).slice();
   const songs = [];
-  (base.songs || []).forEach((s, i) => songs.push(Object.assign({}, s, { no: 10001 + i })));
+  (base.songs || []).forEach((s, i) => songs.push(Object.assign({}, s, { no: songNo(i) })));
   const customSongs = Array.isArray(custom) ? custom : (custom.songs || []);
   if (customSongs.length) {
     if (!cats.find(c => c.id === 'custom')) cats.push({ id: 'custom', name: '💾 Mga Idinagdag', lang: 'mix' });
-    customSongs.forEach((s, i) => songs.push(Object.assign({ cat: 'custom' }, s, { no: 20001 + i })));
+    customSongs.slice(0, 10000).forEach((s, i) => songs.push(Object.assign({ cat: 'custom' }, s, { no: 20001 + i })));
   }
   catalog = { categories: cats, genres: base.genres || [], songs };
   catalogByNo = new Map(songs.map(s => [s.no, s]));
+  catalogBody = null;
   console.log(`Catalog: ${songs.length} songs (${customSongs.length} custom)`);
 }
 loadCatalog();
@@ -434,7 +442,8 @@ async function matchVideos(q, key, mode, want) {
     catch (e) { await new Promise(r => setTimeout(r, 2000)); results = await ytSearch(q); } // YouTube sometimes refuses one request
   } catch (e) { if (!fav) throw e; } // the favorite channel's video is enough; the others are only spares
   results = results.filter(r => !jazzVersion(r.title, want));
-  if (mode !== 'original') results = results.filter(r => isKaraokeResult(r) && titleFit(r.title, want) < 50); // karaoke videos of this song only
+  if (mode !== 'original') results = results.filter(r => isKaraokeResult(r) && titleFit(r.title, want) < (artistFits(r.title, want) ? 50 : 13)); // singer not named: only a close title match, or "Landlord" plays "Let's Lynch the Landlord"
+  // karaoke videos of this song only
   else if (results.some(r => !r.rough)) results = results.filter(r => !r.rough); // Jam: real titles beat guessed ones
   const top = results
     .map((r, i) => ({ r, rank: rankResult(r, i, mode, want) }))
@@ -720,7 +729,15 @@ async function handleApi(req, res, url) {
       appLatest: apk ? { versionName: apk.versionName, versionCode: apk.versionCode, builtAt: apk.builtAt } : null
     });
   }
-  if (p === '/api/catalog' && method === 'GET') return json(res, 200, catalog);
+  if (p === '/api/catalog' && method === 'GET') {
+    if (!catalogBody) { const plain = Buffer.from(JSON.stringify(catalog)); catalogBody = { plain, gzip: zlib.gzipSync(plain) }; }
+    const gz = /\bgzip\b/.test(req.headers['accept-encoding'] || ''), out = gz ? catalogBody.gzip : catalogBody.plain;
+    const h = { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'Content-Length': out.length };
+    if (gz) h['Content-Encoding'] = 'gzip';
+    res.writeHead(200, h);
+    return res.end(out);
+  }
+  if (p === '/api/song' && method === 'GET') return json(res, 200, { song: catalogByNo.get(Number(url.searchParams.get('no'))) || null });
   if (p === '/api/local' && method === 'GET') {
     scanLocal(url.searchParams.get('refresh') === '1');
     return json(res, 200, { files: localFiles.map(f => ({ id: f.id, title: f.title, artist: f.artist, kind: f.kind })) });
@@ -926,7 +943,7 @@ const server = http.createServer((req, res) => {
   serveStatic(req, res, url.pathname);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, process.env.HOST || '0.0.0.0', () => {
   const urls = lanUrls();
   console.log('\n  🎤  Kantahan is running!\n');
   console.log('  Phones / PCs (remote):  ' + urls.join('  |  '));

@@ -4,6 +4,9 @@
   "description": "Self-hosted home karaoke (videoke) with OPM classics and new OPM. Phones are the remote, the TV is the stage.",
   "main": "server.js",
   "private": true,
+  "license": "SEE LICENSE IN LICENSE.md",
+  "author": "Ping",
+  "homepage": "https://github.com/P1-ng/kantahan",
   "scripts": {
     "start": "node server.js"
   },

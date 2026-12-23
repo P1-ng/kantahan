@@ -1,4 +1,4 @@
-# Kantahan source repo (private). Never commit the signing key, its password or the family's data.
+# Never commit the signing key, its password or the family's data.
 android/kantahan.keystore
 android/keystore-password.txt
 android/build/
@@ -13,7 +13,8 @@ data/*
 media/*
 !media/README.txt
 
-# build outputs (official builds go to the public updates repo as GitHub Releases)
+# build outputs (official builds are attached to GitHub Releases)
+dist/
 Kantahan.apk
 Kantahan.apk.idsig
 Kantahan.apk.json
