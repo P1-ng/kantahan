@@ -15,6 +15,7 @@ media/*
 
 # build outputs (official builds are attached to GitHub Releases)
 dist/
+dist-test/
 Kantahan.apk
 Kantahan.apk.idsig
 Kantahan.apk.json

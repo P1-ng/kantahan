@@ -1,6 +1,18 @@
 /* Kantahan remote (phones / PCs). */
 (function () {
   'use strict';
+  // On this device itself, use "localhost" instead of 127.0.0.1: YouTube refuses most music on pages opened by number.
+  // Saved settings belong to the address, so the singer's name moves along (after the #, which is never sent anywhere).
+  if (location.hostname === '127.0.0.1' && window.top === window) {
+    var keep = '';
+    try { keep = localStorage.getItem('kantahan.singer') || ''; } catch (e) { /* none saved */ }
+    location.replace('http://localhost' + (location.port ? ':' + location.port : '') + location.pathname + location.search + (keep ? '#n=' + encodeURIComponent(keep) : ''));
+    return;
+  }
+  if (location.hash.indexOf('#n=') === 0) {
+    try { if (localStorage.getItem('kantahan.singer') === null) localStorage.setItem('kantahan.singer', decodeURIComponent(location.hash.slice(3))); } catch (e) { /* ignore */ }
+    history.replaceState(null, '', location.pathname + location.search);
+  }
   var $ = function (id) { return document.getElementById(id); };
   var state = null, catalog = { categories: [], songs: [] }, localFiles = [];
   var activeCat = 'all', toastTimer = null, catLang = {}, genreNames = {};
@@ -450,6 +462,16 @@
   }
   connect();
 
+  var PLAY = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>', PAUSE = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 5h3.6v14H7zM13.4 5H17v14h-3.6z"/></svg>', ppIcon = null;
+  $('verBtn').addEventListener('click', function () {
+    var b = this, np = state && state.nowPlaying;
+    if (!np || b.disabled) return;
+    b.disabled = true;
+    toast('🔁 Naghahanap ng ibang version…');
+    api('/api/version', { id: np.id }).then(function () { toast('🔁 Ibang version na ang tumutugtog'); })
+      .catch(function (e) { toast(e.message); })
+      .then(function () { b.disabled = false; });
+  });
   var lastDoneAt = null;
   function renderState() {
     var np = state.nowPlaying;
@@ -461,8 +483,10 @@
     $('npSub').textContent = np
       ? '🎤 ' + np.singer + (np.artist ? ' · ' + np.artist : '') + (np.startedAt ? ' · nagsimula ' + clock(np.startedAt) : '')
       : 'Walang tumutugtog. Pumili ng kanta!';
-    $('ppBtn').textContent = state.paused ? '▶' : '⏸';
-    if (!np) $('ppBtn').textContent = '⏯';
+    var icon = np && !state.paused ? PAUSE : PLAY;
+    if (ppIcon !== icon) { ppIcon = icon; $('ppBtn').innerHTML = icon; }
+    // only songs Kantahan looked up have other versions (not your own files or an exact YouTube pick)
+    $('verBtn').classList.toggle('hidden', !(np && np.type === 'yt' && np.query));
     $('volVal').textContent = state.volume;
     $('scoreToggle').checked = !!state.settings.score;
     $('tvStatus').textContent = state.tvs ? '· 📺 ' + state.tvs + ' TV online' : '· ⚠ walang TV na bukas';
@@ -547,12 +571,28 @@
     api('/api/info').then(function (i) {
       var where = i.server === 'phone' ? 'Phone app' : 'PC / home server';
       $('abSrv').textContent = where + ' · ' + location.host;
-      if (!v) $('abVer').textContent = i.server === 'phone' && i.appVersion ? 'Web · server: phone app v' + i.appVersion
-        : 'Web' + (i.appLatest ? ' · pinakabagong app: v' + i.appLatest.versionName : '');
+      if (!v && i.server === 'phone') $('abVer').textContent = i.appVersion ? 'Web · server: phone app v' + i.appVersion : 'Web';
       if (i.songs) $('abSongs').textContent = i.songs + ' (Kanta + Jam)';
     }).catch(function () { /* keep the basics */ });
+    if (!(nativeApp && nativeApp.checkForUpdates)) api('/api/update').then(function (u) { // what the daily check found
+      if (!v) $('abVer').textContent = (u.kind === 'windows' ? 'Windows' : 'Home server') + ' v' + u.version;
+      showUpdate(u);
+    }).catch(function () { /* phone server */ });
+    disarmForget(); showMemory();
     $('aboutModal').classList.remove('hidden');
   }
+  // which video works for each song is remembered; clearing makes Kantahan look every song up again
+  var forgetArmed = null;
+  function showMemory() {
+    api('/api/memory').then(function (r) { $('abMem').textContent = r.songs + ' kanta ang naaalala. Hindi kasama ang favorites, pila at mga na-save.'; }).catch(function () { /* keep the text */ });
+  }
+  function disarmForget() { clearTimeout(forgetArmed); forgetArmed = null; var b = $('abForget'); b.textContent = 'Burahin ang song memory'; b.classList.remove('danger'); }
+  $('abForget').addEventListener('click', function () {
+    if (!forgetArmed) { this.textContent = 'Sigurado? Tap ulit'; this.classList.add('danger'); forgetArmed = setTimeout(disarmForget, 4000); return; }
+    disarmForget();
+    api('/api/memory/clear', {}).then(function (r) { toast('🧹 Nabura ang memory ng ' + r.songs + ' kanta'); showMemory(); })
+      .catch(function (e) { toast('❌ ' + e.message); });
+  });
   function closeAbout() { $('aboutModal').classList.add('hidden'); }
   $('brandBtn').addEventListener('click', openAbout);
   $('abClose').addEventListener('click', closeAbout);
@@ -571,15 +611,39 @@
       nativeApp.checkForUpdates();
       return;
     }
-    // in a browser: show what the server offers, plus download + reload
+    // in a browser: is the Kantahan on that PC / home server up to date?
     abStatus('Tinitingnan…');
+    api('/api/update?check=1').then(function (u) {
+      $('abLinks').classList.remove('hidden');
+      if (!showUpdate(u)) abStatus(u.off ? 'Naka-off ang update check sa server na ito (v' + u.version + ').'
+        : u.ok ? '✅ Pinakabago na ang Kantahan: v' + u.version : 'Hindi ma-check ngayon. Tingnan ang internet, tapos subukan ulit.');
+    }).catch(askPhoneServer);
+  });
+  // -> true when there is a newer version; shows how to get it
+  function showUpdate(u) {
+    $('abInstall').classList.toggle('hidden', !(u.newer && u.canInstall));
+    $('abPage').classList.toggle('hidden', !u.newer || u.canInstall);
+    $('abPage').href = u.page;
+    if (!u.newer) return false;
+    $('abLinks').classList.remove('hidden');
+    abStatus('🆕 May bagong version: v' + u.latest + ' (ngayon: v' + u.version + '). ' + (u.canInstall ? 'Hindi puputulin ang kanta; mag-a-update pagkatapos.'
+      : u.kind === 'windows' ? 'I-update ito sa PC na may Kantahan.' : 'I-download ito at palitan ang files sa home server.'));
+    return true;
+  }
+  $('abInstall').addEventListener('click', function () {
+    var b = this;
+    b.disabled = true;
+    api('/api/update/install', {}).then(function () { abStatus('⬇ Nagda-download na. Tingnan ang maliit na Kantahan window sa PC.'); })
+      .catch(function (e) { abStatus(e.message); }).then(function () { setTimeout(function () { b.disabled = false; }, 5000); });
+  });
+  function askPhoneServer() { // the server is the phone app: it updates itself
     fetch('/api/app/version').then(function (r) { return r.ok ? r.json() : null; }).then(function (v) {
       $('abLinks').classList.remove('hidden');
       $('abApk').classList.toggle('hidden', !v);
       abStatus(v ? 'Pinakabagong Android app dito: v' + v.versionName + '. Sa phone, i-download ito o buksan ang app para mag-update. I-reload ang page para sa pinakabagong bersyon ng web.'
                  : 'Walang Android app download sa server na ito. I-reload ang page para sa pinakabagong bersyon.');
     }).catch(function () { abStatus('Hindi ma-check ngayon.'); });
-  });
+  }
 
   var lastTab = store('kantahan.tab');
   setTab(['youtube', 'jam', 'fav', 'top'].indexOf(lastTab) >= 0 ? lastTab : 'catalog');

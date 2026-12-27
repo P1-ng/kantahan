@@ -101,6 +101,7 @@ public class KantahanServer {
         t.setDaemon(true);
         t.start();
         timer.scheduleAtFixedRate(this::pingClients, 20, 20, TimeUnit.SECONDS);
+        timer.scheduleAtFixedRate(buckets::clear, 60, 60, TimeUnit.SECONDS);
         log.i("Kantahan running on port " + port + "  " + lanUrls());
     }
 
@@ -345,7 +346,7 @@ public class KantahanServer {
     }
 
     private List<Map<String, Object>> ytSearchScrape(String q) throws IOException {
-        String html = httpGet("https://www.youtube.com/results?search_query=" + enc(q) + "&sp=EgIQAQ%253D%253D", 15000);
+        String html = httpGet("https://www.youtube.com/results?search_query=" + enc(q) + "&sp=EgIQAQ%253D%253D", 30000);
         Set<String> seen = new HashSet<>();
         List<Map<String, Object>> out = parseVideos(html, seen);
         if (out.isEmpty()) { // crude fallback if YouTube changed its page layout
@@ -381,7 +382,7 @@ public class KantahanServer {
         if (hit != null && System.currentTimeMillis() - (Long) hit[0] < 6 * 3600 * 1000L) return (List<Map<String, Object>>) hit[1];
         // handle = "@handle" or "UC…" channel ID (from channels.txt)
         String base = "https://www.youtube.com/" + (handle.startsWith("@") ? handle : "channel/" + handle);
-        List<Map<String, Object>> results = parseVideos(httpGet(base + "/search?query=" + enc(q), 15000), new HashSet<String>());
+        List<Map<String, Object>> results = parseVideos(httpGet(base + "/search?query=" + enc(q), 30000), new HashSet<String>());
         searchCache.put(key, new Object[]{System.currentTimeMillis(), results});
         return results;
     }
@@ -526,8 +527,8 @@ public class KantahanServer {
         long best = 0;
         try {
             HttpURLConnection c = (HttpURLConnection) new URL("https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=" + id).openConnection();
-            c.setConnectTimeout(8000);
-            c.setReadTimeout(8000);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(15000);
             try {
                 int code = c.getResponseCode();
                 if (code == 401 || code == 403 || code == 404) { embed = false; sure = true; }
@@ -536,7 +537,7 @@ public class KantahanServer {
         } catch (Exception ignore) { /* fall back to the watch page */ }
         if (embed) {
             try { // quality (and a second embed check) from the watch page, when YouTube serves it
-                String html = httpGet("https://www.youtube.com/watch?v=" + id, 8000);
+                String html = httpGet("https://www.youtube.com/watch?v=" + id, 15000);
                 Matcher m = Pattern.compile("\"qualityLabel\":\"(\\d+)p").matcher(html);
                 boolean any = false;
                 while (m.find()) { best = Math.max(best, Long.parseLong(m.group(1))); any = true; }
@@ -615,6 +616,23 @@ public class KantahanServer {
                 && !JAZZ.matcher((wantTitle == null ? "" : wantTitle) + " " + (wantArtist == null ? "" : wantArtist)).find();
     }
 
+    // karaoke with one half already sung or left out ("Duet version", "Sing with me", "Male part only") is never picked.
+    // A song that is a duet to begin with (two singers named) keeps its "duet version".
+    private static final Pattern DUET_PART = Pattern.compile("duet with (?:me|us)|sing (?:it |this )?with me|(?:fe)?male(?:'?s)? part\\b|(?:girl|boy)(?:'?s)? part\\b|\\bpart only\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern DUET_VERSION = Pattern.compile("\\bduet (?:ver(?:sion)?\\b|karaoke)|\\(duet\\)", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TWO_SINGERS = Pattern.compile("&|,|/|\\b(?:and|with|feat|ft|featuring|duet|x)\\b", Pattern.CASE_INSENSITIVE);
+
+    static boolean duetVersion(String title, String wantTitle, String wantArtist) {
+        if (title == null) return false;
+        String own = (wantTitle == null ? "" : wantTitle) + " " + (wantArtist == null ? "" : wantArtist);
+        if (DUET_PART.matcher(title).find()) return !DUET_PART.matcher(own).find();
+        return DUET_VERSION.matcher(title).find() && !TWO_SINGERS.matcher(own).find();
+    }
+
+    static boolean unwanted(String title, String wantTitle, String wantArtist) {
+        return jazzVersion(title, wantTitle, wantArtist) || duetVersion(title, wantTitle, wantArtist);
+    }
+
     static boolean isKaraokeTitle(String t) {
         return t != null && KARAOKE_TITLE.matcher(t).find() && !NOT_KARAOKE.matcher(t).find();
     }
@@ -636,15 +654,22 @@ public class KantahanServer {
     private Object[] favoriteChannelMatch(String wantTitle, String wantArtist) {
         String q = (wantTitle + " " + (wantArtist == null ? "" : wantArtist)).trim();
         loadChannels();
-        for (String handle : priorityChannels) {
+        List<Future<List<Map<String, Object>>>> asked = new ArrayList<>();
+        for (int n = 0; n < priorityChannels.size(); n++) {
+            // three channels are asked at once (the list is long); the first one in the file that has the song still wins
+            if (n % 3 == 0) for (int j = n; j < Math.min(n + 3, priorityChannels.size()); j++) {
+                String h = priorityChannels.get(j);
+                asked.add(pool.submit(() -> ytChannelSearch(h, q)));
+            }
+            String handle = priorityChannels.get(n);
             List<Map<String, Object>> results;
-            try { results = ytChannelSearch(handle, q); } catch (Exception e) { continue; }
+            try { results = asked.get(n).get(65, TimeUnit.SECONDS); } catch (Exception e) { continue; }
             List<Object[]> fits = new ArrayList<>(); // {id, rank}
             for (int k = 0; k < results.size(); k++) {
                 String title = Json.str(results.get(k).get("title"));
                 if (title == null) continue;
                 int fit = titleFit(title, wantTitle, wantArtist);
-                if (fit >= 50 || !artistFits(title, wantArtist) || !isKaraokeTitle(title) || jazzVersion(title, wantTitle, wantArtist)) continue;
+                if (fit >= 50 || !artistFits(title, wantArtist) || !isKaraokeTitle(title) || unwanted(title, wantTitle, wantArtist)) continue;
                 fits.add(new Object[]{Json.str(results.get(k).get("videoId")),
                         fit + (KEY_VARIANT.matcher(title).find() ? 20 : 0) + (GUIDE_VOCAL.matcher(title).find() ? 15 : 0) + k});
             }
@@ -663,19 +688,151 @@ public class KantahanServer {
     // The tag changes whenever channels.txt does, so earlier picks get looked up again.
     private String pickKey(String q, String mode) {
         loadChannels();
-        // (v6: karaoke-only filter; songs picked before it are looked up again)
-        return ("original".equals(mode) ? "o4." + originalTag : "v7." + karaokeTag) + ":" + normalize(q);
+        // (v6: karaoke-only filter; v8/o5: no duet versions; songs picked before it are looked up again)
+        return ("original".equals(mode) ? "o5." + originalTag : "v8." + karaokeTag) + ":" + normalize(q);
     }
 
     // ---- videos YouTube refused to play, per kind of device. Song owners (often music labels) can allow a video
     // on computers but block it on phones, so a screen reports each refusal and phones skip those videos next time.
     private static final long BLOCK_MS = 30L * 24 * 3600 * 1000;
 
-    /** videoId -> {mobile: when, desktop: when, code}. Call with ytLock held. */
-    private Map<String, Object> blockedMap() {
-        Map<String, Object> b = Json.obj(ytCache.get("__blocked"));
-        if (b == null) { b = new LinkedHashMap<>(); ytCache.put("__blocked", b); }
+    // YouTube also refuses most music on pages opened by a bare number (http://192.168.1.5, http://127.0.0.1) while the
+    // same video plays on a page with a name (http://localhost). Such pages report as "ip", so they don't spoil the other
+    // lists; the refusals collected before that was known (__blocked) are dropped.
+
+    /** One of the lists kept inside the YouTube memory file. Call with ytLock held. */
+    private Map<String, Object> memo(String name) {
+        Map<String, Object> b = Json.obj(ytCache.get(name));
+        if (b == null) { b = new LinkedHashMap<>(); ytCache.put(name, b); }
         return b;
+    }
+
+    /** videoId -> {mobile: when, desktop: when, ip: when, code}. Call with ytLock held. */
+    private Map<String, Object> blockedMap() { ytCache.remove("__blocked"); return memo("__refused"); }
+
+    private static String deviceOf(Object d) { return "mobile".equals(d) ? "mobile" : "ip".equals(d) ? "ip" : "desktop"; }
+
+    private static String songKey(Map<String, Object> item) {
+        return ("original".equals(item.get("mode")) ? "o:" : "k:") + normalize(Json.str(item.get("query")));
+    }
+
+    private static boolean searchable(Map<String, Object> item) {
+        String q = Json.str(item.get("query"));
+        return q != null && !q.isEmpty(); // a YouTube-tab pick is one exact video
+    }
+
+    private List<String> droppedFor(Map<String, Object> item) {
+        List<String> out = new ArrayList<>();
+        synchronized (ytLock) {
+            List<Object> d = Json.arr(memo("__dropped").get(songKey(item)));
+            if (d != null) for (Object o : d) out.add(String.valueOf(o));
+        }
+        return out;
+    }
+
+    /** This song's videos, best first: the one that worked before leads, dropped ones (🔁 Ibang version) are gone. */
+    private List<String> arrange(Map<String, Object> item, List<String> ids) {
+        if (!searchable(item)) return ids;
+        List<String> dropped = droppedFor(item), out = new ArrayList<>();
+        String key = pickKey(Json.str(item.get("query")), Json.str(item.get("mode"))), worked;
+        synchronized (ytLock) { worked = Json.str(memo("__worked").get(key)); }
+        if (worked != null && !dropped.contains(worked)) out.add(worked);
+        for (String v : ids) if (!dropped.contains(v) && !out.contains(v)) out.add(v);
+        return out;
+    }
+
+    private void rememberWorked(Map<String, Object> item, String vid) {
+        if (!searchable(item)) return;
+        String key = pickKey(Json.str(item.get("query")), Json.str(item.get("mode")));
+        synchronized (ytLock) {
+            if (vid.equals(memo("__worked").get(key))) return;
+            memo("__worked").put(key, vid);
+        }
+        saveYtCacheSoon();
+    }
+
+    /** This song's videos, looked up and in the right order; wider search when every known one was dropped. */
+    private List<String> videosFor(Map<String, Object> item) throws Exception {
+        List<String> ids = resolveQuery(Json.str(item.get("query")), Json.str(item.get("mode")), item).get(180, TimeUnit.SECONDS);
+        List<String> out = arrange(item, ids);
+        return !out.isEmpty() || ids.isEmpty() ? out : moreVideos(item, "desktop", ids);
+    }
+
+    private volatile int memoryEpoch = 0; // lookups already running must not bring cleared answers back
+
+    private long memoryCount() {
+        long n = 0;
+        synchronized (ytLock) { for (String k : ytCache.keySet()) if (!k.startsWith("__")) n++; }
+        return n;
+    }
+
+    private long clearMemory() {
+        long n;
+        synchronized (ytLock) {
+            n = memoryCount();
+            memoryEpoch++;
+            ytCache.clear();
+            for (String k : new String[]{"__probe", "__refused", "__worked", "__dropped"}) ytCache.put(k, new LinkedHashMap<String, Object>());
+        }
+        searchCache.clear();
+        Map<String, Object> next;
+        synchronized (lock) {
+            for (Map<String, Object> it : queue) {
+                if (!"yt".equals(it.get("type")) || !searchable(it)) continue;
+                Map<String, Object> s = catalogByNo.get(num(it.get("no"), -1)); // the exact video it was saved with, if any
+                Object v = s == null ? null : s.get("original".equals(it.get("mode")) ? "yto" : "yt");
+                List<Object> l = new ArrayList<>();
+                if (v != null) l.add(v.toString());
+                it.put("videoIds", l);
+            }
+            next = queue.isEmpty() ? null : queue.get(0);
+        }
+        saveYtCacheSoon();
+        prefetch(next);
+        return n;
+    }
+
+    /** 🔁 Ibang version: drop the video playing now and restart the song with the next best one. */
+    private final Set<Object> switching = ConcurrentHashMap.newKeySet();
+
+    private void otherVersion(OutputStream out, Object askedId) throws IOException {
+        Map<String, Object> np;
+        synchronized (lock) { np = nowPlaying; }
+        if (np == null || (askedId != null && !askedId.equals(np.get("id")))) { json(out, 409, err("Lumipat na ang kanta.")); return; }
+        if (!"yt".equals(np.get("type")) || !searchable(np)) { json(out, 400, err("Isang video lang ang kantang ito.")); return; }
+        if (!switching.add(np.get("id"))) { json(out, 409, err("Naghahanap na ng ibang version…")); return; }
+        long left;
+        try {
+            List<String> known = new ArrayList<>();
+            String cur = null, device = "desktop";
+            synchronized (lock) {
+                List<Object> v = Json.arr(np.get("videoIds"));
+                if (v != null) for (Object o : v) known.add(String.valueOf(o));
+                Object[] lp = lastProgress;
+                if (lp != null && lp[0].equals(np.get("id"))) { cur = (String) lp[3]; device = (String) lp[4]; }
+            }
+            if (cur == null && !known.isEmpty()) cur = known.get(0);
+            if (cur == null) { json(out, 409, err("Hinahanap pa ang video. Subukan ulit mamaya.")); return; }
+            List<Object> rest = new ArrayList<>();
+            for (String v : known) if (!v.equals(cur) && !isBlocked(v, device)) rest.add(v);
+            if (rest.isEmpty()) for (String v : moreVideos(np, device, Collections.singletonList(cur))) if (!v.equals(cur) && !isBlocked(v, device)) rest.add(v);
+            synchronized (lock) { if (nowPlaying != np) { json(out, 409, err("Lumipat na ang kanta.")); return; } }
+            if (rest.isEmpty()) { json(out, 404, err("Walang ibang version ang kantang ito. Tuloy lang ang kasalukuyan.")); return; }
+            String wk = pickKey(Json.str(np.get("query")), Json.str(np.get("mode"))), sk = songKey(np);
+            synchronized (ytLock) {
+                List<Object> gone = Json.arr(memo("__dropped").get(sk));
+                if (gone == null) { gone = new ArrayList<>(); memo("__dropped").put(sk, gone); }
+                if (!gone.contains(cur)) gone.add(cur);
+                if (cur.equals(memo("__worked").get(wk))) memo("__worked").remove(wk);
+            }
+            saveYtCacheSoon();
+            synchronized (lock) { np.put("videoIds", rest); lastProgress = null; paused = false; }
+            left = rest.size();
+            broadcastRaw("cmd", Json.stringify(Json.map("action", "version", "id", np.get("id"), "videoIds", rest)));
+            log.i("other version of \"" + np.get("title") + "\": " + cur + " -> " + rest.get(0));
+        } finally { switching.remove(np.get("id")); }
+        changed();
+        json(out, 200, Json.map("ok", true, "left", left));
     }
 
     private boolean isBlocked(String vid, String device) {
@@ -688,7 +845,7 @@ public class KantahanServer {
 
     /** Only for the songs on screen and coming up, to keep the live state small. Call with lock held. */
     private Map<String, Object> blockedLists() {
-        List<Object> mobile = new ArrayList<>(), desktop = new ArrayList<>();
+        List<Object> mobile = new ArrayList<>(), desktop = new ArrayList<>(), ip = new ArrayList<>();
         List<Map<String, Object>> items = new ArrayList<>();
         if (nowPlaying != null) items.add(nowPlaying);
         for (int k = 0; k < Math.min(5, queue.size()); k++) items.add(queue.get(k));
@@ -699,9 +856,10 @@ public class KantahanServer {
                 String id = String.valueOf(o);
                 if (isBlocked(id, "mobile") && !mobile.contains(id)) mobile.add(id);
                 if (isBlocked(id, "desktop") && !desktop.contains(id)) desktop.add(id);
+                if (isBlocked(id, "ip") && !ip.contains(id)) ip.add(id);
             }
         }
-        return Json.map("mobile", mobile, "desktop", desktop);
+        return Json.map("mobile", mobile, "desktop", desktop, "ip", ip);
     }
 
     /** Every candidate was refused on this kind of device: search wider for other uploads of the same song. */
@@ -714,6 +872,7 @@ public class KantahanServer {
         String[] queries = orig ? new String[]{base + " lyrics", base + " audio", base}
                                 : new String[]{base + " karaoke", base + " karaoke lyrics", base + " videoke"};
         Set<String> seen = new HashSet<>(tried);
+        seen.addAll(droppedFor(item));
         synchronized (lock) {
             List<Object> have = Json.arr(item.get("videoIds"));
             if (have != null) for (Object o : have) seen.add(String.valueOf(o));
@@ -727,7 +886,7 @@ public class KantahanServer {
                 String id = Json.str(r.get("videoId")), t = Json.str(r.get("title"));
                 if (id == null || t == null || seen.contains(id) || isBlocked(id, device)) continue;
                 if (titleFit(t, title, artist) >= 50 || !artistFits(t, artist)) continue; // must be this song by this singer
-                if (Boolean.TRUE.equals(r.get("rough")) || (!orig && !isKaraokeTitle(t)) || jazzVersion(t, title, artist)) continue; // and a real karaoke video (known title)
+                if (Boolean.TRUE.equals(r.get("rough")) || (!orig && !isKaraokeTitle(t)) || unwanted(t, title, artist)) continue; // and a real karaoke video (known title)
                 seen.add(id);
                 found.add(new Object[]{id, rankResult(r, i, orig ? "original" : "karaoke", title, artist) + qi * 3});
             }
@@ -738,7 +897,7 @@ public class KantahanServer {
         for (Object[] t : top) { String id = (String) t[0]; probes.add(pool.submit(() -> probeVideo(id))); }
         for (int k = 0; k < top.size() && ids.size() < 6; k++) {
             Map<String, Object> p;
-            try { p = probes.get(k).get(12, TimeUnit.SECONDS); } catch (Exception e) { p = Json.map("embed", true); }
+            try { p = probes.get(k).get(35, TimeUnit.SECONDS); } catch (Exception e) { p = Json.map("embed", true); }
             if (!Boolean.FALSE.equals(p.get("embed"))) ids.add((String) top.get(k)[0]);
         }
         if (!ids.isEmpty()) { // keep them as spares for next time too
@@ -779,6 +938,7 @@ public class KantahanServer {
     }
 
     private List<String> matchVideos(String q, String key, String mode, String wantTitle, String wantArtist) throws Exception {
+        int epoch = memoryEpoch;
         Object[] fav = !"original".equals(mode) && wantTitle != null && !wantTitle.isEmpty() ? favoriteChannelMatch(wantTitle, wantArtist) : null;
         List<Map<String, Object>> results = new ArrayList<>();
         try {
@@ -788,13 +948,15 @@ public class KantahanServer {
         List<Object[]> ranked = new ArrayList<>(); // {result, rank}
         boolean anyReal = false;
         for (Map<String, Object> x : results) if (!Boolean.TRUE.equals(x.get("rough"))) anyReal = true;
+        // no real answer: ask again later, don't say "no karaoke version"
+        if (fav == null && !"original".equals(mode) && !results.isEmpty() && !anyReal) throw new IOException("YouTube is busy");
         for (int k = 0; k < results.size(); k++) {
             String t = Json.str(results.get(k).get("title"));
             boolean rough = Boolean.TRUE.equals(results.get(k).get("rough"));
             // karaoke: karaoke videos of this song only (no tutorials, covers or plain instrumentals)
             // singer not named in the title: only a close title match, or "Landlord" plays "Let's Lynch the Landlord"
             if (!"original".equals(mode) && (!isKaraokeResult(results.get(k)) || titleFit(t, wantTitle, wantArtist) >= (artistFits(t, wantArtist) ? 50 : 13))) continue;
-            if (jazzVersion(t, wantTitle, wantArtist)) continue; // no jazz versions
+            if (unwanted(t, wantTitle, wantArtist)) continue; // no jazz or duet versions
             if ("original".equals(mode) && rough && anyReal) continue; // Jam: real titles beat guessed ones
             ranked.add(new Object[]{results.get(k), rankResult(results.get(k), k, mode, wantTitle, wantArtist)});
         }
@@ -809,7 +971,7 @@ public class KantahanServer {
         List<Object[]> ok = new ArrayList<>(); // {id, tier, rank, quality}
         for (int k = 0; k < top.size(); k++) {
             Map<String, Object> p;
-            try { p = probes.get(k).get(12, TimeUnit.SECONDS); } catch (Exception e) { p = Json.map("q", 0L, "embed", true); }
+            try { p = probes.get(k).get(35, TimeUnit.SECONDS); } catch (Exception e) { p = Json.map("q", 0L, "embed", true); }
             if (Boolean.FALSE.equals(p.get("embed"))) continue;
             long qy = num(p.get("q"), 0);
             int tier = qy >= 1080 ? 0 : qy >= 720 ? 1 : qy == 0 ? 2 : 3;
@@ -830,7 +992,7 @@ public class KantahanServer {
             logLine.append(' ').append(o[0]).append('(').append((Long) o[3] == 0 ? "?" : o[3]).append("p)");
         }
         if (!ids.isEmpty()) {
-            synchronized (ytLock) { ytCache.put(key, new ArrayList<Object>(ids)); }
+            synchronized (ytLock) { if (epoch == memoryEpoch) ytCache.put(key, new ArrayList<Object>(ids)); }
             log.i("matched \"" + q + "\":" + logLine);
             saveYtCacheSoon();
         }
@@ -923,7 +1085,7 @@ public class KantahanServer {
         return best == null ? null : best.id;
     }
 
-    private volatile Object[] lastProgress = null; // {songId, seconds, System.currentTimeMillis()} from the leader
+    private volatile Object[] lastProgress = null; // {songId, seconds, System.currentTimeMillis(), videoId, device} from the leader
 
     /** Where the current song is now (for a screen joining mid-song), or null. */
     private Map<String, Object> currentPosition() {
@@ -960,6 +1122,7 @@ public class KantahanServer {
     // =================================================================== ⭐ favorites (per singer name) + 🔥 most played
     // A song "ref" is what's needed to queue it again: {key, type: catalog|yt|local, no, version, videoId, fileId, title, artist}
     // key: "c:10001" (karaoke) · "c:10001:o" (🎶 Jam original) · "y:<videoId>" (YouTube tab) · "f:<fileId>" (local file)
+    private static final double WORKED_SECONDS = 40;   // a version sung this far is the one to use next time
     private static final double MIN_PLAY_SECONDS = 45; // a song counts as played once a screen has played this much of it
     private final Object statsLock = new Object();
     private Map<String, Object> plays = new LinkedHashMap<>();   // key -> ref + {n, last, singers: {name: n}}
@@ -1132,10 +1295,12 @@ public class KantahanServer {
         if (!resolvingItems.add(id)) return;
         String q = Json.str(item.get("query"));
         if (q == null || q.isEmpty()) { resolvingItems.remove(id); return; }
-        resolveQuery(q, Json.str(item.get("mode")), item).whenComplete((ids, err) -> {
-            resolvingItems.remove(id);
-            if (err != null) { log.i("resolve failed: " + q + " " + err.getMessage()); return; }
-            synchronized (lock) { item.put("videoIds", new ArrayList<Object>(ids)); }
+        pool.submit(() -> {
+            try {
+                List<String> ids = videosFor(item);
+                synchronized (lock) { item.put("videoIds", new ArrayList<Object>(ids)); }
+            } catch (Exception e) { log.i("resolve failed: " + q + " " + e.getMessage()); return; }
+            finally { resolvingItems.remove(id); }
             changed();
         });
     }
@@ -1161,7 +1326,7 @@ public class KantahanServer {
             it.put("type", "yt"); it.put("no", s.get("no")); it.put("title", s.get("title")); it.put("artist", s.get("artist"));
             it.put("query", q != null ? q.toString() : s.get("title") + " " + s.get("artist") + " karaoke");
             List<Object> vids = new ArrayList<>();
-            if (s.get("yt") != null) vids.add(s.get("yt").toString());
+            if (s.get("yt") != null) vids.addAll(arrange(it, Collections.singletonList(s.get("yt").toString())));
             it.put("videoIds", vids);
             return it;
         }
@@ -1248,9 +1413,73 @@ public class KantahanServer {
         try { return URLDecoder.decode(s, "UTF-8"); } catch (Exception e) { return s; }
     }
 
+    // =================================================================== who may talk to this server
+    // There is no login: people at home just join. So everything that isn't "someone at home, on Kantahan's own page" is turned away.
+
+    /** This device or a home network, never an internet address. */
+    static boolean homeAddress(InetAddress a) {
+        if (a == null) return false;
+        if (a.isLoopbackAddress() || a.isSiteLocalAddress() || a.isLinkLocalAddress()) return true;
+        byte[] b = a.getAddress();
+        if (b.length == 4) return (b[0] & 0xff) == 100 && (b[1] & 0xc0) == 64;
+        return (b[0] & 0xfe) == 0xfc;
+    }
+
+    /**
+     * A hostile website can point its own name at this address ("DNS rebinding"). Home names never look like that:
+     * a number, a plain device name, or a name ending in .local / .lan / .home and the like.
+     */
+    static boolean homeName(String host) {
+        if (host == null || host.isEmpty()) return false;
+        String h = host.toLowerCase(Locale.ROOT);
+        if (h.startsWith("[")) return true;
+        h = h.replaceAll(":\\d*$", "");
+        if (!h.matches("[a-z0-9._-]+")) return false;
+        return h.matches("[\\d.]+") || !h.contains(".") || h.matches(".*\\.(local|localhost|lan|home|internal|home\\.arpa)");
+    }
+
+    private final Map<String, int[]> buckets = new ConcurrentHashMap<>(); // address -> {requests, YouTube lookups} this minute
+    private final Map<String, Integer> openSockets = new HashMap<>();     // address -> open connections
+
+    /** Status code to refuse with, or 0 when welcome. */
+    private int refuse(Socket sock, Req r) {
+        if (!homeAddress(sock.getInetAddress())) return 403;
+        String host = r.headers.get("host");
+        if (!homeName(host)) return 403;
+        if (!r.method.equals("GET") && !r.method.equals("HEAD")) { // commands only from Kantahan's own pages, not from other websites
+            String o = r.headers.get("origin"), site = r.headers.get("sec-fetch-site");
+            if (o != null && !o.equalsIgnoreCase("http://" + host)) return 403;
+            if (site != null && !site.equals("same-origin") && !site.equals("none")) return 403;
+        }
+        int[] b = buckets.computeIfAbsent(r.remote, k -> new int[2]); // per device and minute: plenty for a party, not for a flood
+        synchronized (b) {
+            if (r.path.equals("/api/search") || r.path.equals("/api/resolve") || r.path.equals("/api/version")) return ++b[1] > 90 ? 429 : 0;
+            return ++b[0] > 1500 ? 429 : 0;
+        }
+    }
+
     private void handle(Socket sock) {
+        String ip = sock.getInetAddress() == null ? "?" : sock.getInetAddress().getHostAddress();
+        boolean full;
+        synchronized (openSockets) {
+            int n = openSockets.containsKey(ip) ? openSockets.get(ip) : 0, all = 0;
+            for (int k : openSockets.values()) all += k;
+            full = n >= 60 || all >= 400; // one device never needs this many
+            if (!full) openSockets.put(ip, n + 1);
+        }
+        if (full) { try { sock.close(); } catch (IOException ignore) { } return; }
+        try { serve(sock); }
+        finally {
+            synchronized (openSockets) {
+                int n = openSockets.get(ip) - 1;
+                if (n > 0) openSockets.put(ip, n); else openSockets.remove(ip);
+            }
+        }
+    }
+
+    private void serve(Socket sock) {
         try {
-            sock.setSoTimeout(30000);
+            sock.setSoTimeout(15000);
             InputStream in = new BufferedInputStream(sock.getInputStream());
             OutputStream out = new BufferedOutputStream(sock.getOutputStream(), 65536);
             String line = readLine(in);
@@ -1273,9 +1502,12 @@ public class KantahanServer {
             String h;
             while ((h = readLine(in)) != null && !h.isEmpty()) {
                 int c = h.indexOf(':');
+                if (r.headers.size() > 100) throw new IOException("too many headers");
                 if (c > 0) r.headers.put(h.substring(0, c).trim().toLowerCase(Locale.ROOT), h.substring(c + 1).trim());
             }
             int len = (int) num(r.headers.get("content-length"), 0);
+            int no = refuse(sock, r); // before reading what they sent
+            if (no != 0) { json(out, no, err(no == 429 ? "Sandali lang, masyadong mabilis." : "Para sa home network lang.")); out.flush(); return; }
             if (len > 64 * 1024) { send(out, 413, "application/json", "{\"error\":\"Body too large\"}".getBytes(StandardCharsets.UTF_8), null, r); sock.close(); return; }
             if (len > 0) {
                 byte[] b = new byte[len];
@@ -1300,7 +1532,7 @@ public class KantahanServer {
     private static String statusText(int code) {
         switch (code) {
             case 200: return "OK"; case 206: return "Partial Content"; case 400: return "Bad Request"; case 403: return "Forbidden";
-            case 404: return "Not Found"; case 405: return "Method Not Allowed"; case 413: return "Payload Too Large";
+            case 404: return "Not Found"; case 405: return "Method Not Allowed"; case 413: return "Payload Too Large"; case 409: return "Conflict"; case 429: return "Too Many Requests";
             case 416: return "Range Not Satisfiable"; case 500: return "Internal Server Error"; case 502: return "Bad Gateway";
             default: return "OK";
         }
@@ -1312,6 +1544,7 @@ public class KantahanServer {
         sb.append("Content-Type: ").append(type).append("\r\n");
         sb.append("Content-Length: ").append(body.length).append("\r\n");
         if (extra != null) for (Map.Entry<String, String> e : extra.entrySet()) sb.append(e.getKey()).append(": ").append(e.getValue()).append("\r\n");
+        sb.append("X-Content-Type-Options: nosniff\r\nContent-Security-Policy: frame-ancestors 'self'\r\n"); // other sites can't frame Kantahan
         sb.append("Connection: close\r\n\r\n");
         out.write(sb.toString().getBytes(StandardCharsets.ISO_8859_1));
         if (r == null || !"HEAD".equals(r.method)) out.write(body);
@@ -1423,7 +1656,7 @@ public class KantahanServer {
 
         if (p.equals("/api/state") && get) { send(out, 200, "application/json; charset=utf-8", publicStateJson().getBytes(StandardCharsets.UTF_8), null, r); return; }
         if (p.equals("/api/info") && get) {
-            json(out, 200, Json.map("urls", new ArrayList<Object>(lanUrls()), "port", (long) port, "youtubeApi", false, "mediaDir", mediaDir.getAbsolutePath(),
+            json(out, 200, Json.map("urls", new ArrayList<Object>(lanUrls()), "port", (long) port, "youtubeApi", false,
                     "server", "phone", "songs", (long) Json.arr(catalog.get("songs")).size(), "developer", "Ping", "appVersion", appVersion));
             return;
         }
@@ -1436,6 +1669,7 @@ public class KantahanServer {
             send(out, 200, "application/json; charset=utf-8", catalogGzip(), h, r);
             return;
         }
+        if (p.equals("/api/memory") && get) { json(out, 200, Json.map("songs", memoryCount())); return; }
         if (p.equals("/api/song") && get) { json(out, 200, Json.map("song", catalogByNo.get(num(r.query.get("no"), -1)))); return; }
         if (p.equals("/api/local") && get) {
             scanLocal("1".equals(r.query.get("refresh")));
@@ -1475,7 +1709,7 @@ public class KantahanServer {
             if (item == null) { json(out, 404, err("Item not in queue")); return; }
             if (!"yt".equals(item.get("type"))) { json(out, 200, Json.map("videoIds", new ArrayList<>())); return; }
             if ("1".equals(r.query.get("more"))) { // a screen tried every video and YouTube refused them all
-                String device = "mobile".equals(r.query.get("device")) ? "mobile" : "desktop";
+                String device = deviceOf(r.query.get("device"));
                 List<String> tried = new ArrayList<>();
                 String tq = r.query.get("tried");
                 if (tq != null) for (String v : tq.split(",")) if (v.matches("[\\w-]{11}")) tried.add(v);
@@ -1495,7 +1729,7 @@ public class KantahanServer {
             List<Object> have = Json.arr(item.get("videoIds"));
             if (have != null && !have.isEmpty()) { json(out, 200, Json.map("videoIds", have)); return; }
             try {
-                List<String> ids = resolveQuery(Json.str(item.get("query")), Json.str(item.get("mode")), item).get(60, TimeUnit.SECONDS);
+                List<String> ids = videosFor(item);
                 synchronized (lock) {
                     List<Object> cur = Json.arr(item.get("videoIds"));
                     if (!ids.isEmpty() || cur == null || cur.isEmpty()) item.put("videoIds", new ArrayList<Object>(ids)); // never replace found videos with nothing
@@ -1602,7 +1836,13 @@ public class KantahanServer {
                 synchronized (lock) { ok = nowPlaying != null && body.get("id") != null && body.get("id").equals(nowPlaying.get("id")) && body.get("t") instanceof Number; }
                 if (ok) {
                     Object vid = isVideoId(body.get("vid")) ? body.get("vid") : null;
-                    lastProgress = new Object[]{body.get("id"), ((Number) body.get("t")).doubleValue(), System.currentTimeMillis()};
+                    lastProgress = new Object[]{body.get("id"), ((Number) body.get("t")).doubleValue(), System.currentTimeMillis(), vid, deviceOf(body.get("device"))};
+                    if (vid != null && ((Number) body.get("t")).doubleValue() >= WORKED_SECONDS) {
+                        Map<String, Object> np;
+                        boolean listed;
+                        synchronized (lock) { np = nowPlaying; List<Object> v = np == null ? null : Json.arr(np.get("videoIds")); listed = v != null && v.contains(vid); }
+                        if (listed) rememberWorked(np, vid.toString());
+                    }
                     toScreens("progress", Json.map("id", body.get("id"), "t", body.get("t"), "vid", vid, "playing", !Boolean.FALSE.equals(body.get("playing"))));
                 }
                 json(out, 200, Json.map("ok", true)); return;
@@ -1612,6 +1852,8 @@ public class KantahanServer {
                     toScreens("score", Json.map("id", String.valueOf(body.get("id") == null ? "" : body.get("id")), "score", Math.round(((Number) body.get("score")).doubleValue())));
                 json(out, 200, Json.map("ok", true)); return;
             }
+            case "/api/version": { otherVersion(out, body.get("id")); return; }
+            case "/api/memory/clear": { long n = clearMemory(); changed(); json(out, 200, Json.map("ok", true, "songs", n)); return; }
             case "/api/catalog/add": { addToCatalog(out, body); return; }
             case "/api/settings": {
                 synchronized (lock) {
@@ -1626,7 +1868,7 @@ public class KantahanServer {
                 // a screen says YouTube refused this video on its kind of device (phone or computer)
                 String vid = Json.str(body.get("videoId"));
                 if (!isVideoId(vid)) { json(out, 400, err("Bad video id")); return; }
-                String device = "mobile".equals(body.get("device")) ? "mobile" : "desktop";
+                String device = deviceOf(body.get("device"));
                 long code = num(body.get("code"), 0);
                 synchronized (ytLock) {
                     Map<String, Object> e = Json.obj(blockedMap().get(vid));

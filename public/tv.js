@@ -1,6 +1,13 @@
 /* Kantahan TV screen. Plain ES5 on purpose so older smart-TV browsers can run it. */
 (function () {
   'use strict';
+  // YouTube refuses most music on pages opened by a bare number (127.0.0.1, 192.168.1.5) but plays the same video on a
+  // page with a name. On this device itself "localhost" is that name, so always use it.
+  if (location.hostname === '127.0.0.1') {
+    location.replace('http://localhost' + (location.port ? ':' + location.port : '') + location.pathname + location.search);
+    return;
+  }
+  var BY_NUMBER = /^[\d.]+$|^\[/.test(location.hostname);
   var $ = function (id) { return document.getElementById(id); };
   var state = null;
   var songByNo = {}; // number -> song, or null if there's no such number (asked one at a time: the list is too big for old TV browsers)
@@ -11,6 +18,7 @@
   // YouTube can refuse a song on phones but allow it on computers (the song's owner decides), so screens say
   // which kind they are when reporting a refusal, and skip videos already refused on their kind of device.
   var DEVICE = /Android|iPhone|iPad|iPod|Mobile|Silk|Kindle/i.test(navigator.userAgent) ? 'mobile' : 'desktop';
+  if (BY_NUMBER) DEVICE = 'ip'; // refusals here say nothing about phones or computers in general
   var BLOCK_CODES = [100, 101, 150, 152, 153]; // YouTube player errors meaning "not allowed / not available here"
   var tried = [], askedMore = null, allBlocked = true, refusedHere = {};
   var endedFor = null;         // id we've already reported as finished
@@ -43,14 +51,19 @@
   var QUALITY = { '480': [640, 360, 'large'], '720': [1280, 720, 'hd720'], '1080': [1920, 1080, 'hd1080'] };
   function qualitySpec() { return QUALITY[(state && state.settings && state.settings.quality) || '1080'] || QUALITY['1080']; }
   var appliedQuality = null;
+  // Never more than 1080p, even on a 4K screen. Lyrics screens keep their own size (less data on phones) and are only
+  // held back when they have more pixels than 1080p.
   function fitHd() {
+    if (MIRROR) {
+      var d = window.devicePixelRatio || 1, rw = window.innerWidth * d, rh = window.innerHeight * d, big = rw > 1920 || rh > 1080;
+      document.documentElement.classList[big ? 'add' : 'remove']('hd');
+      if (big) sizeHd(rw <= 1280 ? QUALITY['720'] : QUALITY['1080'], d);
+      return;
+    }
     // sized in real screen pixels: on a scaled display (e.g. 125%, common on TVs) CSS pixels are bigger,
     // and YouTube would otherwise see a larger player and pick a higher quality than chosen
-    var q = qualitySpec(), dpr = window.devicePixelRatio || 1, w = Math.round(q[0] / dpr), h = Math.round(q[1] / dpr);
-    var root = document.documentElement.style;
-    root.setProperty('--hd-w', w + 'px');
-    root.setProperty('--hd-h', h + 'px');
-    root.setProperty('--hd-scale', String(Math.min(window.innerWidth / w, window.innerHeight / h)));
+    var q = qualitySpec();
+    sizeHd(q, window.devicePixelRatio || 1);
     if (appliedQuality !== q[2]) {
       var changed = appliedQuality !== null;
       appliedQuality = q[2];
@@ -64,11 +77,15 @@
       } catch (e) { /* hint only */ }
     }
   }
-  if (!MIRROR) {
-    document.documentElement.className += ' hd';
-    fitHd();
-    window.addEventListener('resize', fitHd);
+  function sizeHd(q, dpr) {
+    var w = Math.round(q[0] / dpr), h = Math.round(q[1] / dpr), root = document.documentElement.style;
+    root.setProperty('--hd-w', w + 'px');
+    root.setProperty('--hd-h', h + 'px');
+    root.setProperty('--hd-scale', String(Math.min(window.innerWidth / w, window.innerHeight / h)));
   }
+  if (!MIRROR) document.documentElement.className += ' hd';
+  fitHd();
+  window.addEventListener('resize', fitHd);
 
   // ------------------------------------------------------------ helpers
   function api(path, body) {
@@ -77,13 +94,17 @@
   }
   function show(el, on) { el.classList[on ? 'remove' : 'add']('hidden'); }
   function esc(s) { return String(s == null ? '' : s).replace(/[&<>"]/g, function (c) { return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]; }); }
-  function toast(msg) {
+  function toast(msg, ms) {
     var t = $('toast'); t.textContent = msg; t.classList.add('show');
-    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3500);
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.classList.remove('show'); }, ms || 3500);
   }
+  var SKIP_MS = 6000; // how long "moving to the next song" messages stay up
 
   // ------------------------------------------------------------ join info + QR
+  var ownWindow = false; // Windows app: it can open this screen in its own window, where songs always start by themselves
   api('/api/info').then(function (info) {
+    ownWindow = !!info.window && location.hostname === 'localhost';
+    if (BY_NUMBER) tryNames(info.names || []);
     var url = info.urls[0];
     $('joinUrl').textContent = url.replace(/^https?:\/\//, '');
     // big IP under the corner QR: let it wrap only before the ":port" (e.g. 192.168.100.16 / :8080)
@@ -98,14 +119,27 @@
       try { new window.QRCode($('qrSmall'), { text: url, width: 256, height: 256, correctLevel: window.QRCode.CorrectLevel.M }); } catch (e) { /* text URL still shows */ }
     }
   });
+  // opened by number from another device: move to the host computer's name when this device can reach it
+  function tryNames(names) {
+    var done = false;
+    names.forEach(function (n) {
+      var base = 'http://' + n + (location.port ? ':' + location.port : '');
+      fetch(base + '/api/ping').then(function (r) { return r.json(); }).then(function (r) {
+        if (done || r.app !== 'kantahan' || (started && current)) return; // never interrupt a song
+        done = true;
+        location.replace(base + location.pathname + location.search);
+      }).then(null, function () { /* this device doesn't know that name */ });
+    });
+  }
   function findSong(no, cb) {
     if (songByNo[no] !== undefined) { cb(songByNo[no]); return; }
     api('/api/song?no=' + no).then(function (r) { songByNo[no] = r.song || null; cb(songByNo[no]); }, function () { cb(undefined); });
   }
 
   // ------------------------------------------------------------ live state
+  var es = null;
   function connect() {
-    var es = new EventSource('/api/events?role=' + (MIRROR ? 'mirror' : 'tv'));
+    es = new EventSource('/api/events?role=' + (MIRROR ? 'mirror' : 'tv'));
     es.addEventListener('hello', function (e) {
       var h = JSON.parse(e.data);
       myId = h.id;
@@ -123,6 +157,7 @@
     es.addEventListener('cmd', function (e) {
       var c = JSON.parse(e.data);
       if (c.action === 'restart') restart();
+      if (c.action === 'version') switchVersion(c);
       if (c.action === 'finish' && current && c.id === current.id) finishNow();
     });
     es.onerror = function () { /* EventSource reconnects on its own */ };
@@ -135,6 +170,7 @@
     renderNext();
     // A following screen is muted, and muted video may autoplay, so it skips the start button.
     if (!started && s.leader && myId && s.leader !== myId) start();
+    else if (!started && soundAllowed) start(); // this screen may play sound without a click
     else if (!started && s.leader === undefined && MIRROR && s.tvs > 0) start(); // older server
     if (!started) return;
     var np = s.nowPlaying;
@@ -212,6 +248,7 @@
 
   function playItem(item) {
     current = item;
+    clearTimeout(giveUpTimer); hideNotice();
     endedFor = null;
     lastPaused = !!state.paused;
     show($('idle'), false);
@@ -237,30 +274,258 @@
     if (candidates.length) loadYt(startAt);
     else if (item.videoIds && item.videoIds.length) allRefused(); // every known video was refused on this kind of device
     else {
+      askVideos(item, startAt, 0);
+    }
+  }
+  // the server looks the song up. A failed lookup (slow or dropped internet) is asked again; it doesn't mean "no video"
+  var ASK_AGAIN = [3000, 6000, 10000, 15000];
+  function askVideos(item, startAt, n) {
       // (two-argument then: a bug in the success path must not be mistaken for "YouTube search failed")
       api('/api/resolve?item=' + encodeURIComponent(item.id)).then(function (r) {
         if (!current || current.id !== item.id) return;
+        if (r.error) { failed(); return; }
         if (candidates.length || askedMore === item.id) return; // the live state update already delivered the videos
         candidates = usable(r.videoIds);
         if (!candidates.length && r.videoIds && r.videoIds.length) { allRefused(); return; }
-        if (!candidates.length) { toast(item.mode === 'original' ? 'Walang nahanap na video. Lilipat sa susunod…' : 'Walang karaoke version ang kantang ito. Subukan sa 🎶 Jam. Lilipat sa susunod…'); setTimeout(function () { reportEnd(item.id, false); }, 4500); return; }
+        if (!candidates.length) { toast(item.mode === 'original' ? 'Walang nahanap na video. Lilipat sa susunod…' : 'Walang karaoke version ang kantang ito. Subukan sa 🎶 Jam. Lilipat sa susunod…', SKIP_MS); giveUpTimer = setTimeout(function () { reportEnd(item.id, false); }, SKIP_MS); return; }
         loadYt(startAt);
-      }, function () {
+      }, failed);
+      function failed() {
         if (!current || current.id !== item.id || candidates.length) return;
-        toast('Hindi ma-search ang YouTube. Lilipat…'); setTimeout(function () { reportEnd(item.id, false); }, 2500);
+        if (n < ASK_AGAIN.length) {
+          toast('⏳ Mabagal ang internet, hinahanap pa ang kanta…', ASK_AGAIN[n] + 2000);
+          setTimeout(function () { if (current && current.id === item.id && !candidates.length) askVideos(item, startAt, n + 1); }, ASK_AGAIN[n]);
+          return;
+        }
+        checkNet(function (ok) {
+          if (!current || current.id !== item.id || candidates.length) return;
+          if (!ok) { waitForNet(function () { askVideos(item, startAt, 0); }); return; } // no internet: wait, don't burn through the queue
+          toast('Hindi ma-search ang YouTube. Lilipat sa susunod…', SKIP_MS);
+          giveUpTimer = setTimeout(function () { reportEnd(item.id, false); }, SKIP_MS);
+        });
+      }
+  }
+
+  // ------------------------------------------------------------ is the internet up?
+  function checkNet(cb) {
+    var done = false;
+    function end(ok) { if (!done) { done = true; clearTimeout(t); cb(ok); } }
+    var t = setTimeout(function () { end(false); }, 12000);
+    if (navigator.onLine === false) { end(false); return; }
+    fetch('https://www.youtube.com/generate_204', { mode: 'no-cors', cache: 'no-store' }).then(function () { end(true); }, function () { end(false); });
+  }
+  var waitingNet = false;
+  function waitForNet(then) { // same song only: a new song starts its own wait
+    var id = current && current.id;
+    if (waitingNet) return;
+    waitingNet = true;
+    (function again() {
+      if (!current || current.id !== id) { waitingNet = false; return; }
+      toast('📡 Nawala ang internet. Itutuloy pagbalik…', 9000);
+      setTimeout(function () {
+        checkNet(function (ok) {
+          if (!ok) { again(); return; }
+          waitingNet = false;
+          if (current && current.id === id) then();
+        });
+      }, 4000);
+    })();
+  }
+
+  // ------------------------------------------------------------ how the current video is starting
+  // play: it has really started · muted: started without sound to get past the browser's autoplay block
+  var load = { since: 0 }, everPlayed = false, giveUpTimer = null;
+  function freshLoad(startAt) {
+    load = { since: Date.now(), at: startAt || 0, play: false, muted: false, autoBlocked: false, rebuilt: false, tapped: 0, frac: 0, moved: Date.now(), t: -1, checking: false, reloads: 0, waited: false };
+  }
+  // 🔁 Ibang version: the server dropped the video that was playing; restart the song with the next best one
+  function switchVersion(c) {
+    if (!current || current.id !== c.id || !started) return;
+    clearTimeout(giveUpTimer); hideNotice(); hideScore();
+    tried = []; askedMore = null; allBlocked = true; endedFor = null;
+    candidates = usable(c.videoIds); candIdx = 0;
+    show($('yt'), true);
+    toast('🔁 Ibang version…');
+    if (candidates.length) loadYt(); else allRefused();
+  }
+  // subtitles off: YouTube turns them on by itself on muted players, and when someone's account prefers them
+  function captionsOff() {
+    try { if (ytPlayer.setOption) ytPlayer.setOption('captions', 'track', {}); } catch (e) { /* not loaded */ }
+    try { if (ytPlayer.unloadModule) { ytPlayer.unloadModule('captions'); ytPlayer.unloadModule('cc'); } } catch (e) { /* not loaded */ }
+  }
+  function onPlaying() {
+    var first = !load.play;
+    load.play = true; load.moved = Date.now(); everPlayed = true;
+    if (tapShown) { tapShown = false; show($('gate'), false); }
+    captionsOff();
+    if (first && load.muted) setTimeout(applyVolume, 300); // running: now the sound (if the browser stops it, askToResume steps in)
+  }
+  // runs every second. Starts songs that YouTube only loaded (the red play logo), and is patient with slow internet
+  function tendPlayer() {
+    if (!started || !current || current.type !== 'yt' || !candidates[candIdx] || endedFor === current.id || waitingNet) return;
+    var now = Date.now(), age = now - load.since;
+    if (state && state.paused) { load.since += 1000; load.moved = now; return; }
+    if (!ytReady) { // YouTube's own script hasn't arrived
+      if (age > 8000) toast('⏳ Naglo-load ang YouTube… mabagal ang internet', 3000);
+      if (now - apiAskedAt > 20000) loadYtApi();
+      return;
+    }
+    if (!ytPlayerReady) {
+      if (age > 8000) toast('⏳ Naglo-load… mabagal ang internet', 3000);
+      if (age > 40000 && !load.rebuilt) rebuildKeep();
+      return;
+    }
+    var st = ytPlayer.getPlayerState(), t = ytPlayer.getCurrentTime() || 0;
+    var frac = ytPlayer.getVideoLoadedFraction ? ytPlayer.getVideoLoadedFraction() || 0 : 0;
+    if (Math.abs(t - load.t) > 0.05 || frac > load.frac + 0.0005) load.moved = now; // playing, or at least still downloading
+    if (st === 1 && Math.abs(t - load.t) > 0.05) load.good = t;
+    load.t = t; load.frac = Math.max(frac, load.frac);
+    var still = now - load.moved;
+    if (load.play) { // it was playing: a stall is waited out and resumed at the same spot
+      if (st !== 3 && st !== -1) return;
+      if (still > 6000) toast('⏳ Naglo-load… mabagal ang internet', 3000);
+      if (still > 25000) whenNet(function () {
+        load.moved = Date.now();
+        if (++load.reloads > 3) { allBlocked = false; tryNextCandidate(); }
+        else { var r = load.reloads, at = load.good || load.at; rebuildPlayer(at); load.reloads = r; }
       });
+      return;
+    }
+    if (st === 3) { // loading
+      if (age > 8000) toast('⏳ Naglo-load… mabagal ang internet', 3000);
+      if (still > 30000) whenNet(function () { allBlocked = false; tryNextCandidate(); });
+      return;
+    }
+    // loaded but not started: press play for the user
+    if (tapShown) { if (load.tapped && now - load.tapped > 20000) { load.tapped = 0; allBlocked = false; tapShown = false; show($('gate'), false); tryNextCandidate(); } return; }
+    if (age > 1000) {
+      if (age > 4000 || load.autoBlocked) { load.muted = true; try { ytPlayer.mute(); } catch (e) { /* ignore */ } } // browsers block sound, not video
+      try { ytPlayer.playVideo(); } catch (e) { /* ignore */ }
+    }
+    if (age > 10000 && !load.rebuilt) { rebuildKeep(); return; }
+    if (age > 18000 && leader()) {
+      if (load.autoBlocked || !everPlayed) askToTap();
+      else if (age > 30000) whenNet(function () { allBlocked = false; tryNextCandidate(); });
     }
   }
+  // the internet is back: a stalled song reloads after a few seconds instead of the full wait
+  window.addEventListener('online', function () { if (load.play && Date.now() - load.moved > 5000) load.moved = Math.min(load.moved, Date.now() - 20000); });
+  function whenNet(fn) { // do it only if the internet is up; otherwise wait and reload this same video where it was
+    if (load.checking) return;
+    load.checking = true;
+    var mine = load;
+    checkNet(function (ok) {
+      mine.checking = false;
+      if (load !== mine || !current) return;
+      if (ok) fn(); else waitForNet(function () { rebuildPlayer(mine.good || mine.at); });
+    });
+  }
+  function rebuildKeep() { // a fresh player for the same video, once
+    var old = load;
+    rebuildPlayer(old.at);
+    load.since = old.since; load.rebuilt = true; load.muted = old.muted; load.autoBlocked = old.autoBlocked;
+  }
+  // last resort: one tap (or OK on the remote) starts it, and the rest of the night's songs start by themselves
+  var tapShown = false;
+  function askToTap() {
+    if (tapShown) return;
+    tapShown = true;
+    $('startBtn').textContent = '▶ Pindutin para tumugtog';
+    $('gateHelp').textContent = 'Isang pindot lang (o OK sa remote). Ang mga susunod na kanta ay kusa nang tutugtog.';
+    autoplayHelp();
+    show($('gate'), true);
+    try { $('startBtn').focus(); } catch (e) { /* ignore */ }
+  }
+  // how to let this site play on its own, for the browser in use
+  function autoplayHelp() {
+    var ua = navigator.userAgent, off = false;
+    try { off = localStorage.getItem('kantahan.noAutoplayTip') === '1'; } catch (e) { /* ignore */ }
+    if (off || /KantahanApp/.test(ua)) return;
+    var how = /Edg\//.test(ua) ? 'Edge: i-click ang icon sa kaliwa ng address → Permissions for this site → Media autoplay → Allow.'
+      : /OPR\//.test(ua) ? 'Opera: i-click ang icon sa kaliwa ng address → Site settings → Sound → Allow.'
+      : /Firefox\//.test(ua) ? 'Firefox: i-click ang icon sa kaliwa ng address → Autoplay → Allow Audio and Video.'
+      : /Chrome\//.test(ua) ? 'Chrome: i-click ang icon sa kaliwa ng address → Site settings → Sound → Allow.'
+      : 'Payagan ang Autoplay o Sound para sa site na ito sa settings ng browser.';
+    $('apHow').textContent = how;
+    show($('apWindow'), ownWindow);
+    show($('apHelp'), true);
+  }
+  $('apClose').addEventListener('click', function (e) {
+    e.stopPropagation(); show($('apHelp'), false);
+    try { localStorage.setItem('kantahan.noAutoplayTip', '1'); } catch (err) { /* ignore */ }
+  });
+  $('apWindow').addEventListener('click', function (e) {
+    e.stopPropagation();
+    api('/api/open-window', {}).then(function (r) {
+      if (r.error) { toast(r.error); return; }
+      try { es.close(); } catch (err) { /* ignore */ } // hand the stage over to the new window
+      stopAll(); current = null; started = false;
+      $('startBtn').textContent = '🎤 Dito na lang'; $('gateHelp').textContent = 'Bukas na ang TV screen sa Kantahan window. Puwede nang isara ang tab na ito.';
+      show($('apHelp'), false);
+      handedOver = true;
+    });
+  });
+  var handedOver = false;
+
+  // ------------------------------------------------------------ check the next song's video while this one plays
+  // A tiny silent player off-screen: refused videos are weeded out before the singer is waiting on them.
+  // (not on smart-TV browsers: many can run only one video at a time, and the song on stage would stop)
+  var ONE_VIDEO = /Tizen|Web0S|WebOS|SMART-?TV|BRAVIA|AFT[A-Z]|\bTV\b|HbbTV|CrKey/i.test(navigator.userAgent);
+  var pre = { id: null };
+  function endPre() {
+    clearTimeout(pre.timer);
+    try { if (pre.player) pre.player.destroy(); } catch (e) { /* ignore */ }
+    pre.player = null;
+    $('preWrap').innerHTML = '';
+  }
+  function checkNextSong() {
+    if (MIRROR || ONE_VIDEO || !ytReady || !leader() || !current || !state || state.paused) return;
+    var nx = state.queue && state.queue[0], t = currentTime();
+    if (pre.id && (!nx || nx.id !== pre.id)) { endPre(); pre = { id: null }; }
+    if (!nx || nx.type !== 'yt' || !nx.videoIds || !nx.videoIds.length || pre.id === nx.id || t === null || t < 20) return;
+    pre = { id: nx.id, tries: 0, more: false };
+    preTry(nx);
+  }
+  function preTry(nx) {
+    var mine = pre, vid = usable(nx.videoIds)[0];
+    if (mine.tries++ > 5) return;
+    if (!vid) {
+      if (mine.more || !nx.query) return;
+      mine.more = true;
+      api('/api/resolve?item=' + encodeURIComponent(nx.id) + '&more=1&device=' + DEVICE + '&tried=').then(function (r) {
+        if (pre === mine && r.videoIds && r.videoIds.length) preTry({ id: nx.id, query: nx.query, videoIds: r.videoIds });
+      }, function () { /* the song itself will look again */ });
+      return;
+    }
+    var d = document.createElement('div');
+    $('preWrap').innerHTML = ''; $('preWrap').appendChild(d);
+    mine.timer = setTimeout(function () { if (pre === mine) endPre(); }, 20000); // slow: proves nothing
+    mine.player = new YT.Player(d, { width: 200, height: 113, videoId: vid, playerVars: { autoplay: 1, mute: 1, controls: 0, playsinline: 1, vq: 'small', origin: location.origin }, events: {
+      onReady: function (e) { try { e.target.mute(); e.target.playVideo(); } catch (err) { /* ignore */ } },
+      onStateChange: function (e) { if (e.data === 1 && pre === mine) { mine.ok = vid; endPre(); } },
+      onError: function (e) {
+        if (pre !== mine) return;
+        endPre();
+        if (BLOCK_CODES.indexOf(e.data) < 0) return;
+        refusedHere[vid] = true;
+        api('/api/blocked', { videoId: vid, device: DEVICE, code: e.data });
+        preTry(nx);
+      }
+    } });
+  }
+  setInterval(function () { try { tendPlayer(); } catch (e) { /* player not ready */ } try { checkNextSong(); } catch (e) { /* later */ } }, 1000);
+  setInterval(function () { if (load.play && ytPlayer && ytPlayerReady) captionsOff(); }, 5000);
 
   function loadYt(startAt) {
     var vid = candidates[candIdx];
     if (!vid) return;
+    freshLoad(startAt);
     if (!ytReady) { ytQueuedLoad = vid; ytQueuedAt = startAt || 0; return; }
     if (!ytPlayer) {
       ytPlayer = new YT.Player('yt', {
         videoId: vid,
         // vq = quality hint; YouTube may ignore it and pick by screen size + internet speed
-        playerVars: { autoplay: 1, controls: 0, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, fs: 0, disablekb: 1, vq: MIRROR ? 'default' : qualitySpec()[2], start: Math.floor(startAt || 0) },
+        playerVars: { autoplay: 1, controls: 0, origin: location.origin, rel: 0, modestbranding: 1, playsinline: 1, iv_load_policy: 3, fs: 0, disablekb: 1, vq: MIRROR ? 'default' : qualitySpec()[2], start: Math.floor(startAt || 0) },
         events: {
           onReady: function () {
             ytPlayerReady = true;
@@ -268,8 +533,11 @@
             if (pendingLoad) { var p = pendingLoad; pendingLoad = null; cueYt(p.vid, p.at); }
             else ytPlayer.playVideo();
           },
+          onAutoplayBlocked: function () { load.autoBlocked = true; },
+          onApiChange: function () { captionsOff(); },
           onStateChange: function (e) {
             if (e.data === 1) {
+              onPlaying();
               postProgress(); // started / resumed / after a seek: tell mirrors right away
               try { if (!MIRROR && ytPlayer.setPlaybackQuality) ytPlayer.setPlaybackQuality(qualitySpec()[2]); } catch (err) { /* deprecated; may be ignored */ }
             }
@@ -286,8 +554,11 @@
             if (BLOCK_CODES.indexOf(e.data) >= 0 && vid) {
               refusedHere[vid] = true;
               api('/api/blocked', { videoId: vid, device: DEVICE, code: e.data }); // so this kind of device skips it next time
-            } else allBlocked = false;
-            tryNextCandidate();
+              tryNextCandidate();
+              return;
+            }
+            allBlocked = false; // some other trouble: if it's the internet, wait and carry on with this same video
+            whenNet(tryNextCandidate);
           }
         }
       });
@@ -330,9 +601,9 @@
     if (!leader()) { toast(allBlocked && DEVICE === 'mobile' ? PHONE_REFUSED : 'Hindi ma-play dito ang video.'); return; }
     if (askedMore === item.id) { giveUp(item.id); return; }
     askedMore = item.id;
-    toast('Hinahanap ang ibang bersyon na puwede rito…');
+    toast('Hinahanap ang ibang bersyon na puwede rito…', 8000);
     api('/api/resolve?item=' + encodeURIComponent(item.id) + '&more=1&device=' + DEVICE + '&tried=' + encodeURIComponent(tried.join(','))).then(function (r) {
-      if (!current || current.id !== item.id) return;
+      if (!current || current.id !== item.id || askedMore !== item.id) return;
       var more = usable(r.videoIds);
       if (!more.length) { giveUp(item.id); return; }
       candidates = more; candIdx = 0;
@@ -343,11 +614,22 @@
   function giveUp(id) {
     try { if (ytPlayer && ytPlayer.stopVideo) ytPlayer.stopVideo(); } catch (e) { /* ignore */ }
     show($('yt'), false); // don't leave the previous song's picture up; the next song shows the player again
-    toast(allBlocked && DEVICE === 'mobile' ? PHONE_REFUSED + ' Lilipat sa susunod…'
+    toast(allBlocked && BY_NUMBER ? '🚫 Hinaharang ng YouTube ang kantang ito sa address na numero. Buksan ang TV screen sa mismong PC o phone na may Kantahan. Lilipat sa susunod…'
+      : allBlocked && DEVICE === 'mobile' ? PHONE_REFUSED + ' Lilipat sa susunod…'
       : allBlocked ? '🚫 Hindi pinapayagan ng YouTube i-play ang kantang ito dito. Lilipat sa susunod…'
-      : 'Walang ma-play na video. Lilipat sa susunod…');
-    setTimeout(function () { reportEnd(id, false); }, 5000);
+      : 'Walang ma-play na video. Lilipat sa susunod…', 9000);
+    if (allBlocked && tried[0]) { // the owner allows it on YouTube itself only
+      $('ytOpen').href = 'https://www.youtube.com/watch?v=' + tried[0];
+      show($('ytOpen'), true);
+    }
+    giveUpTimer = setTimeout(function () { hideNotice(); reportEnd(id, false); }, 9000);
   }
+  function hideNotice() { show($('ytOpen'), false); }
+  $('ytOpen').addEventListener('click', function (e) { // opened on YouTube: wait here; ⏭ on the phone moves on
+    e.stopPropagation();
+    clearTimeout(giveUpTimer);
+    toast('Binuksan sa YouTube. Pindutin ang ⏭ sa phone para sa susunod na kanta.', 9000);
+  });
 
   // ------------------------------------------------------------ keep lyrics screens in sync with the TV
   function currentTime() {
@@ -362,7 +644,7 @@
   function postProgress() {
     if (!leader() || !started || !current || (state && state.paused)) return;
     var t = currentTime();
-    if (t !== null) api('/api/progress', { id: current.id, t: t, vid: current.type === 'yt' ? candidates[candIdx] : null, from: myId });
+    if (t !== null) api('/api/progress', { id: current.id, t: t, vid: current.type === 'yt' ? candidates[candIdx] : null, from: myId, device: DEVICE }).then(null, function () { /* sent again in 2 s */ });
   }
   setInterval(postProgress, 2000);
 
@@ -395,11 +677,18 @@
     if (!$('gate').classList.contains('hidden')) return;
     $('startBtn').textContent = '🔊 Ituloy (may tunog)';
     $('gateHelp').textContent = 'Ang screen na ito na ang tutugtog ng kanta. Pindutin para ituloy nang may tunog.';
+    if (current && current.type === 'yt' && load.muted) { // the browser refused the sound
+      $('startBtn').textContent = '▶ Pindutin para tumugtog';
+      $('gateHelp').textContent = 'Isang pindot lang (o OK sa remote). Ang mga susunod na kanta ay kusa nang tutugtog.';
+      autoplayHelp();
+    }
     show($('gate'), true);
     try { $('startBtn').focus(); } catch (e) { /* ignore */ }
   }
   function resumeWithSound() {
+    if (tapShown) { load.tapped = Date.now(); load.muted = false; load.since = Date.now(); } // stays up only until the video runs
     show($('gate'), false);
+    show($('apHelp'), false);
     applyVolume();
     try { if (current && current.type === 'local') video.play(); else if (ytPlayer && ytPlayer.playVideo) ytPlayer.playVideo(); } catch (e) { /* ignore */ }
   }
@@ -415,7 +704,7 @@
       var st = ytPlayer.getPlayerState(), t = ytPlayer.getCurrentTime(), d = ytPlayer.getDuration();
       if (st === 0 && t >= 15) { reportEnd(current.id, true); return; }       // ended, but the event never arrived
       // Leader but paused although nobody pressed pause: the browser blocked sound after this screen took over
-      if (st === 2 && t > 1 && (!d || t < d - 2)) { if (!pausedSince) pausedSince = Date.now(); else if (Date.now() - pausedSince > 2000) askToResume(); }
+      if (st === 2 && load.play && (!d || t < d - 2)) { if (!pausedSince) pausedSince = Date.now(); else if (Date.now() - pausedSince > 2000) askToResume(); }
       else pausedSince = 0;
       if (d > 30 && t >= d - 1.5 && Math.abs(t - lastT) < 0.05) {           // sitting at the very end, not moving
         if (!stuckSince) stuckSince = Date.now();
@@ -434,8 +723,9 @@
 
   window.kantahanDebug = function (cmd) {
     if (cmd === 'seekEnd' && ytPlayer && ytPlayer.seekTo) ytPlayer.seekTo(ytPlayer.getDuration() - 3, true);
+    if (cmd === 'seekMid' && ytPlayer && ytPlayer.seekTo) ytPlayer.seekTo(ytPlayer.getDuration() - 60, true);
     if (cmd === 'dropEnded') dropEndedEvents = true;
-    return { item: current && current.title, candidates: candidates, candIdx: candIdx,
+    return { load: load, pre: { id: pre.id, ok: pre.ok }, device: DEVICE, soundAllowed: soundAllowed, tapShown: tapShown, item: current && current.title, candidates: candidates, candIdx: candIdx,
       ytState: ytPlayer && ytPlayer.getPlayerState ? ytPlayer.getPlayerState() : null,
       ytTime: ytPlayer && ytPlayer.getCurrentTime ? ytPlayer.getCurrentTime() : null,
       quality: ytPlayer && ytPlayer.getPlaybackQuality ? ytPlayer.getPlaybackQuality() : null,
@@ -447,7 +737,9 @@
     ytReady = true;
     if (ytQueuedLoad && current) loadYt(ytQueuedAt);
   };
+  var apiAskedAt = 0;
   function loadYtApi() {
+    apiAskedAt = Date.now();
     var s = document.createElement('script');
     s.src = 'https://www.youtube.com/iframe_api';
     document.head.appendChild(s);
@@ -485,11 +777,12 @@
   function applyVolume() {
     var v = state ? state.volume : 80;
     var mute = !leader();
+    var hush = mute || (load.muted && !load.play); // starting without sound first (see tendPlayer)
     video.volume = v / 100;
     video.muted = mute;
     try {
       if (ytPlayer && ytPlayer.setVolume) {
-        if (mute) ytPlayer.mute();
+        if (hush) ytPlayer.mute();
         else { ytPlayer.setVolume(v); ytPlayer.unMute(); }
       }
     } catch (e) { /* ignore */ }
@@ -578,12 +871,27 @@
     show($('gate'), false);
     show($('panelBtn'), true);
     placeKantaBtn();
-    try { var Ctx = window.AudioContext || window.webkitAudioContext; if (Ctx) { fanfare.ctx = new Ctx(); fanfare.ctx.resume(); } } catch (e) { /* ignore */ }
+    try { var Ctx = window.AudioContext || window.webkitAudioContext; if (Ctx) { if (!fanfare.ctx) fanfare.ctx = new Ctx(); fanfare.ctx.resume(); } } catch (e) { /* ignore */ }
     loadYtApi();
     if (document.documentElement.requestFullscreen) { document.documentElement.requestFullscreen().catch(function () {}); }
     if (state) onState(state);
   }
-  $('startBtn').addEventListener('click', function () { if (!started) start(); else resumeWithSound(); });
+  // may this screen play sound without a click? (Kantahan's own window, the phone app, or a browser set to allow it)
+  var soundAllowed = false;
+  (function () {
+    try {
+      var Ctx = window.AudioContext || window.webkitAudioContext; if (!Ctx || MIRROR) return;
+      var c = new Ctx(), tries = 0;
+      (function look() {
+        if (c.state === 'running') { soundAllowed = true; fanfare.ctx = c; if (state && myId && !started && !handedOver) onState(state); return; }
+        if (++tries < 8) setTimeout(look, 150); else if (c.close && !started) c.close();
+      })();
+    } catch (e) { /* the start button does it */ }
+  })();
+  $('startBtn').addEventListener('click', function () {
+    if (handedOver) { location.reload(); return; }
+    if (!started) start(); else resumeWithSound();
+  });
   if (MIRROR) {
     document.title = 'Kantahan Lyrics';
     $('startBtn').textContent = '🎬 Ipakita ang Lyrics';
@@ -663,6 +971,8 @@
   }
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
+    if (handedOver) return;
+    if (started && !$('gate').classList.contains('hidden') && (k === 13 || k === 32) && !digits) { e.preventDefault(); resumeWithSound(); return; }
     if (!started) { if (k === 13 || k === 32) { e.preventDefault(); start(); } return; }
     if (k === 70 && !digits) { toggleFull(); return; } // F key
     if ((k >= 48 && k <= 57) || (k >= 96 && k <= 105)) {

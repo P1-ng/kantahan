@@ -6,6 +6,27 @@ Staged changes collect under **Unreleased** and become the next version's notes 
 
 ## Unreleased
 
+## 1.28 — 2026-12-28
+
+- **Many more songs play.** YouTube was refusing music videos because Kantahan opened its TV screen by number
+  (127.0.0.1). It now opens as "localhost", and those same videos play. The old "blocked" lists start fresh.
+- **Songs start by themselves.** No more red YouTube play button. If a browser still blocks it, one tap starts the
+  night, with steps to allow it for good.
+- **Windows: the TV screen opens in Kantahan's own full-screen window**, where songs always start.
+- **🔁 Ibang version:** don't like the video? Switch to the next best one without losing your turn.
+- **Remembers what works:** the version you sang plays first next time, and the next song's video is checked early.
+- **Song memory** can be cleared in the options (tap the logo). Favorites, queue and saved songs stay.
+- **Patient on slow internet:** Kantahan waits longer, and carries on with the same song after a dropped connection.
+- **No duet versions** with half the song already sung. Real duets stay.
+- **Subtitles off**, and never more than 1080p on any screen.
+- **Tidier player buttons:** centered, evenly spaced, and they fit small phones.
+- **Windows installer:** roomier window, and you choose the folder.
+- **Safer on your network:** only devices at home can connect, other websites can't send commands to Kantahan,
+  and floods or broken requests can no longer stop it.
+- **Updates are easier to get.** Windows checks once a day and can update itself with one click, after the song
+  ends. Linux shows a notice in the options when there's a new version.
+- More preferred and skipped channels.
+
 ## 1.27 — 2026-12-23
 
 - **A much bigger songbook: 50,083 songs.** Every artist already in the list now has their full

@@ -51,7 +51,7 @@ No TV? Tap **🎬 Lyrics** on a phone or laptop, and that screen plays the song 
 
 The first time, Windows asks whether **Node.js** may use the network. Allow it on **Private networks**, or phones can't join. Node.js is included; you don't install it yourself.
 
-Kantahan stays in the system tray, near the clock. Right-click it for the TV screen, the phone address, your karaoke files folder, updates, and exit.
+Kantahan stays in the system tray, near the clock. Right-click it for the TV screen, the phone address, your karaoke files folder, updates, and exit. It checks for a new version once a day and can install it for you after the song ends. On Linux, the options popup (tap the logo) tells you when there is one; `KANTAHAN_UPDATES=off` turns the check off.
 
 Windows may show "Windows protected your PC", because the app isn't signed with a paid certificate. Choose **More info → Run anyway** if you downloaded it from this page.
 

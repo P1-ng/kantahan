@@ -29,4 +29,11 @@ sha256sum -c SHA256SUMS.txt --ignore-missing
 
 Please report security problems privately with **[Report a vulnerability](https://github.com/P1-ng/kantahan/security/advisories/new)**, not in a public issue.
 
-Kantahan is meant for a home network and has no login. Anyone on the same network can control it, so don't expose its port to the internet.
+## The open port
+
+Kantahan is meant for a home network and has no login. Anyone on the same Wi-Fi can pick songs and control it, so use a guest Wi-Fi for strangers and don't forward its port to the internet. The server also protects itself:
+
+- It answers only devices on the home network, never internet addresses. (`ALLOW_PUBLIC=1` turns this off for people who run it behind their own login.)
+- Commands are accepted only from Kantahan's own pages. Other websites can't control it, put it inside their page, or reach it with a disguised name (DNS rebinding).
+- Connections, request size and requests per minute are limited for each device.
+- Traffic on the home network is plain HTTP, not encrypted.

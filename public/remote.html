@@ -101,19 +101,22 @@
 
 <footer class="player" id="player">
   <div class="np">
-    <div class="np-label">Kumakanta ngayon</div>
-    <div class="np-title" id="npTitle">—</div>
-    <div class="np-sub" id="npSub">Walang tumutugtog. Pumili ng kanta!</div>
+    <div class="np-text">
+      <div class="np-label">Kumakanta ngayon</div>
+      <div class="np-title" id="npTitle">—</div>
+      <div class="np-sub" id="npSub">Walang tumutugtog. Pumili ng kanta!</div>
+    </div>
+    <button class="verbtn hidden" id="verBtn" type="button" title="Palitan ang video ng kantang ito"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ln" d="M4 11a8 8 0 0 1 14-4.5M20 13a8 8 0 0 1-14 4.5"/><path d="M19.5 3v5.5H14zM4.5 21v-5.5H10z"/></svg><span>Ibang version</span></button>
   </div>
   <div class="ctrls">
-    <a class="lyrics" href="/tv?mirror=1" title="Fullscreen lyrics on this device">🎬<span class="long"> Lyrics</span></a>
-    <button class="cbtn" data-act="restart" title="Ulitin">⏮</button>
-    <button class="cbtn big" data-act="toggle" id="ppBtn" title="Play/Pause">⏯</button>
-    <button class="cbtn" data-act="finish" title="Tapusin ang kanta (may score)">🏁</button>
-    <button class="cbtn" data-act="skip" title="Skip (walang score)">⏭</button>
-    <button class="cbtn" data-act="voldown" title="Hinaan">🔉</button>
+    <a class="lyrics" href="/tv?mirror=1" title="Fullscreen lyrics on this device"><svg viewBox="0 0 24 24" aria-hidden="true"><path class="ln" d="M4 6h16M4 11h16M4 16h9"/></svg><span class="long">Lyrics</span></a>
+    <button class="cbtn" data-act="restart" title="Ulitin" aria-label="Ulitin"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 5h2.4v14H6zM19 5v14L9.5 12z"/></svg></button>
+    <button class="cbtn big" data-act="toggle" id="ppBtn" title="Play/Pause" aria-label="Play o pause"></button>
+    <button class="cbtn" data-act="finish" title="Tapusin ang kanta (may score)" aria-label="Tapusin ang kanta"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3h2v18H5zM8 4h11l-2.5 4L19 12H8z"/></svg></button>
+    <button class="cbtn" data-act="skip" title="Skip (walang score)" aria-label="Skip"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15.6 5H18v14h-2.4zM5 5v14l9.5-7z"/></svg></button>
+    <button class="cbtn" data-act="voldown" title="Hinaan" aria-label="Hinaan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="ln" d="M16 12h5"/></svg></button>
     <span class="vol" id="volVal">80</span>
-    <button class="cbtn" data-act="volup" title="Lakasan">🔊</button>
+    <button class="cbtn" data-act="volup" title="Lakasan" aria-label="Lakasan"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9v6h4l5 4V5L8 9z"/><path class="ln" d="M16 12h5M18.5 9.5v5"/></svg></button>
   </div>
 </footer>
 
@@ -159,6 +162,11 @@
         </select>
         <div class="abHint">Para sa TV screen · para sa lahat</div>
       </dd>
+      <dt>Song memory</dt>
+      <dd>
+        <button class="btn small" id="abForget" type="button">Burahin ang song memory</button>
+        <div class="abHint" id="abMem">Mga video na naalala para sa bawat kanta</div>
+      </dd>
       <dt>Developer</dt><dd>Ping</dd>
       <dt>Version</dt><dd id="abVer">…</dd>
       <dt>Server</dt><dd id="abSrv">…</dd>
@@ -166,6 +174,8 @@
     </dl>
     <div class="abStatus hidden" id="abStatus"></div>
     <div class="abLinks hidden" id="abLinks">
+      <button class="btn small primary hidden" id="abInstall" type="button">⬇ I-update ngayon</button>
+      <a class="btn small hidden" id="abPage" target="_blank" rel="noopener">⬇ Buksan ang download page</a>
       <a class="btn small" id="abApk" href="/app/Kantahan.apk" download>📲 I-download ang Android app</a>
       <button class="btn small" id="abReload" type="button">↻ I-reload ang page</button>
     </div>

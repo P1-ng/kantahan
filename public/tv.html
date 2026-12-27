@@ -105,6 +105,13 @@
   #gate button:focus { outline: .4vw solid #fff; outline-offset: .4vw; }
   #gate p { font-size: 1.6vw; color: var(--muted); margin: 0; }
 
+  #apHelp { max-width: 640px; margin: 0 24px; padding: 16px 20px; border-radius: 14px; background: var(--panel); border: 1px solid rgba(255,255,255,.2); font-size: 16px; line-height: 1.5; text-align: center; }
+  #apHelp .acts { display: flex; gap: 10px; justify-content: center; flex-wrap: wrap; margin-top: 12px; }
+  #gate #apHelp button { font-size: 15px; font-weight: 700; padding: 10px 16px; border-radius: 10px; background: rgba(255,255,255,.12); color: var(--text); }
+  #gate #apHelp #apWindow { background: var(--accent); color: #1a0f00; }
+  #ytOpen { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); -webkit-transform: translate(-50%, -50%); z-index: 15; background: var(--accent); color: #1a0f00; font-weight: 800;
+    font-size: max(18px, 2vw); padding: .7em 1.4em; border-radius: 99px; text-decoration: none; }
+  #preWrap { position: fixed; left: 0; top: 0; width: 200px; height: 113px; overflow: hidden; opacity: .01; pointer-events: none; z-index: -1; } /* tiny silent check of the next song */
   #toast { position: fixed; left: 50%; bottom: 8vh; transform: translateX(-50%); background: var(--panel); padding: 1vw 2vw;
     border-radius: 1vw; font-size: 1.8vw; transition: opacity .4s; opacity: 0; pointer-events: none; border: 2px solid var(--accent3); }
   #toast.show { opacity: 1; }
@@ -214,8 +221,19 @@
   <div id="gate">
     <button id="startBtn" autofocus>🎤 Simulan ang Kantahan</button>
     <p id="gateHelp">Press OK on your TV remote, or click / tap to start.</p>
+    <!-- only when the browser blocked a song from starting by itself -->
+    <div id="apHelp" class="hidden">
+      <b>Para laging kusang tumugtog ang mga kanta</b>
+      <div id="apHow"></div>
+      <div class="acts">
+        <button id="apWindow" type="button" class="hidden">🖥 Buksan sa Kantahan window</button>
+        <button id="apClose" type="button">Huwag nang ipakita</button>
+      </div>
+    </div>
   </div>
   <div id="toast"></div>
+  <a id="ytOpen" class="hidden" target="_blank" rel="noopener">▶ Buksan sa YouTube</a>
+  <div id="preWrap" aria-hidden="true"></div>
 
   <script src="https://cdnjs.cloudflare.com/ajax/libs/qrcodejs/1.0.0/qrcode.min.js"></script>
   <script src="/tv.js"></script>

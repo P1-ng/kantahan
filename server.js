@@ -152,7 +152,7 @@ async function ytSearchApi(q) {
 }
 
 async function ytPage(url) {
-  const res = await fetch(url, { headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+cb; SOCS=CAI' } });
+  const res = await fetch(url, { signal: AbortSignal.timeout(30000), headers: { 'User-Agent': BROWSER_UA, 'Accept-Language': 'en-US,en;q=0.9', Cookie: 'CONSENT=YES+cb; SOCS=CAI' } }); // slow internet: up to 30 s
   if (!res.ok) throw new Error('YouTube ' + res.status);
   return res.text();
 }
@@ -285,7 +285,7 @@ async function probeVideo(id) {
   const known = ytCache.__probe[id];
   if (known && known.v === 2 && Date.now() - known.at < 30 * 24 * 3600 * 1000) return known;
   const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 8000);
+  const timer = setTimeout(() => ctrl.abort(), 15000);
   let embed = true, sure = false, q = 0;
   try {
     try {
@@ -337,6 +337,17 @@ function isKaraokeTitle(t) { return KARAOKE_TITLE.test(t || '') && !NOT_KARAOKE.
 // jazz re-arrangements ("Smooth Jazz Karaoke", "Jazz Version") are never picked, unless the song or singer itself is jazz
 const JAZZ = /jazz/i;
 function jazzVersion(title, want) { return JAZZ.test(title || '') && !(want && JAZZ.test((want.title || '') + ' ' + (want.artist || ''))); }
+// karaoke with one half already sung or left out ("Duet version", "Sing with me", "Male part only") is never picked.
+// A song that is a duet to begin with (two singers named) keeps its "duet version".
+const DUET_PART = /duet with (?:me|us)|sing (?:it |this )?with me|(?:fe)?male(?:'?s)? part\b|(?:girl|boy)(?:'?s)? part\b|\bpart only\b/i;
+const DUET_VERSION = /\bduet (?:ver(?:sion)?\b|karaoke)|\(duet\)/i;
+const TWO_SINGERS = /&|,|\/|\b(?:and|with|feat|ft|featuring|duet|x)\b/i;
+function duetVersion(title, want) {
+  const t = title || '', own = want ? (want.title || '') + ' ' + (want.artist || '') : '';
+  if (DUET_PART.test(t)) return !DUET_PART.test(own);
+  return DUET_VERSION.test(t) && !TWO_SINGERS.test(own);
+}
+function unwanted(title, want) { return jazzVersion(title, want) || duetVersion(title, want); }
 function isKaraokeResult(r) { return !r.rough && isKaraokeTitle(r.title); } // a guessed title proves nothing
 const GUIDE_VOCAL = /lead vocal|guide vocal|guide on|with vocals?\b/i; // singer's voice left in: only if nothing better
 
@@ -360,12 +371,16 @@ function artistFits(videoTitle, want) {
 }
 async function favoriteChannelMatch(want) {
   const q = (want.title + ' ' + (want.artist || '')).trim();
-  for (const handle of CHANNELS.priority) {
-    let results;
-    try { results = await ytChannelSearch(handle, q); } catch (e) { continue; }
+  const ask = handle => ytChannelSearch(handle, q).catch(() => null);
+  const list = CHANNELS.priority, asked = [];
+  for (let n = 0; n < list.length; n++) {
+    // three channels are asked at once (the list is long); the first one in the file that has the song still wins
+    if (n % 3 === 0) for (let k = n; k < Math.min(n + 3, list.length); k++) asked[k] = ask(list[k]);
+    const handle = list[n], results = await asked[n];
+    if (!results) continue;
     const fits = results
       .map((r, i) => ({ r, fit: titleFit(r.title, want), i }))
-      .filter(x => x.fit < 50 && artistFits(x.r.title, want) && isKaraokeTitle(x.r.title) && !jazzVersion(x.r.title, want))
+      .filter(x => x.fit < 50 && artistFits(x.r.title, want) && isKaraokeTitle(x.r.title) && !unwanted(x.r.title, want))
       .map(x => ({ r: x.r, rank: x.fit + (KEY_VARIANT.test(x.r.title) ? 20 : 0) + (GUIDE_VOCAL.test(x.r.title) ? 15 : 0) + x.i }))
       .sort((a, b) => a.rank - b.rank)
       .slice(0, 3);
@@ -378,20 +393,61 @@ async function favoriteChannelMatch(want) {
 const resolving = new Map(); // same song asked twice at once -> share one lookup
 // v5 = karaoke, priority channels first then ranked by quality; o3 = original versions.
 // The tag changes whenever channels.txt does, so earlier picks get looked up again.
-// (v6: karaoke-only filter; v7/o4: no jazz versions. Songs picked before a bump are looked up again)
-function pickKey(q, mode) { return (mode === 'original' ? 'o4.' + PICK_TAG.original : 'v7.' + PICK_TAG.karaoke) + ':' + normalize(q); }
+// (v6: karaoke-only filter; v7/o4: no jazz versions; v8/o5: no duet versions. Songs picked before a bump are looked up again)
+function pickKey(q, mode) { return (mode === 'original' ? 'o5.' + PICK_TAG.original : 'v8.' + PICK_TAG.karaoke) + ':' + normalize(q); }
 
 // ---- videos YouTube refused to play, per kind of device. Song owners (often music labels) can allow a video
 // on computers but block it on phones, so a screen reports each refusal and phones skip those videos next time.
-if (!ytCache.__blocked) ytCache.__blocked = {}; // videoId -> { mobile: when, desktop: when, code }
+// YouTube also refuses most music on pages opened by a bare number (http://192.168.1.5, http://127.0.0.1) while the same
+// video plays on a page with a name (http://localhost). Such pages report as "ip", so they don't spoil the other lists;
+// the refusals collected before that was known (__blocked) are dropped.
+delete ytCache.__blocked;
+if (!ytCache.__refused) ytCache.__refused = {}; // videoId -> { mobile: when, desktop: when, ip: when, code }
+if (!ytCache.__worked) ytCache.__worked = {};   // pick key -> the video that was really sung; it plays first next time
+if (!ytCache.__dropped) ytCache.__dropped = {}; // song -> videos someone replaced with 🔁 Ibang version; not picked again
 const BLOCK_DAYS = 30;
-const DEVICES = ['mobile', 'desktop'];
+const DEVICES = ['mobile', 'desktop', 'ip'];
+function deviceOf(d) { return DEVICES.includes(d) ? d : 'desktop'; }
+function songKey(item) { return (item.mode === 'original' ? 'o:' : 'k:') + normalize(item.query); }
+// this song's videos, best first: the one that worked before leads, dropped ones are gone
+function arrange(item, ids) {
+  if (!item.query) return ids; // a YouTube-tab pick is one exact video
+  const dropped = ytCache.__dropped[songKey(item)] || [], worked = ytCache.__worked[pickKey(item.query, item.mode)];
+  const left = ids.filter(v => !dropped.includes(v));
+  return worked && !dropped.includes(worked) ? [worked].concat(left.filter(v => v !== worked)) : left;
+}
+function rememberWorked(item, vid) {
+  if (!item.query || !vid) return;
+  const key = pickKey(item.query, item.mode);
+  if (ytCache.__worked[key] === vid) return;
+  ytCache.__worked[key] = vid;
+  saveYtCache();
+}
+function memoryCount() {
+  return Object.keys(ytCache).filter(k => !k.startsWith('__')).length;
+}
+function clearMemory() {
+  const n = memoryCount();
+  for (const k of Object.keys(ytCache)) if (!k.startsWith('__')) delete ytCache[k];
+  for (const k of ['__probe', '__refused', '__worked', '__dropped']) ytCache[k] = {};
+  searchCache.clear();
+  memoryEpoch++; // lookups already running must not bring the old answers back
+  state.queue.forEach(it => { if (it.type === 'yt' && it.query) it.videoIds = fixedVideo(it); });
+  saveYtCache();
+  if (state.queue[0]) prefetch(state.queue[0]);
+  return n;
+}
+let memoryEpoch = 0;
+function fixedVideo(it) { // the exact video a song was saved with, if any
+  const s = it.no ? catalogByNo.get(Number(it.no)) : null, v = s && (it.mode === 'original' ? s.yto : s.yt);
+  return v ? [v] : [];
+}
 function isBlocked(vid, device) {
-  const b = ytCache.__blocked[vid];
+  const b = ytCache.__refused[vid];
   return !!(b && b[device] && Date.now() - b[device] < BLOCK_DAYS * 24 * 3600 * 1000);
 }
 function blockedLists() { // only for the songs on screen and coming up, to keep the live state small
-  const out = { mobile: [], desktop: [] };
+  const out = { mobile: [], desktop: [], ip: [] };
   [state.nowPlaying].concat(state.queue.slice(0, 5)).forEach(it => {
     (it && it.videoIds || []).forEach(v => DEVICES.forEach(d => { if (isBlocked(v, d) && !out[d].includes(v)) out[d].push(v); }));
   });
@@ -403,7 +459,7 @@ async function moreVideos(item, device, tried) {
   const orig = item.mode === 'original', want = { title: item.title, artist: item.artist };
   const base = (item.title + ' ' + (item.artist || '')).trim();
   const queries = orig ? [base + ' lyrics', base + ' audio', base] : [base + ' karaoke', base + ' karaoke lyrics', base + ' videoke'];
-  const seen = new Set(tried.concat(item.videoIds || []));
+  const seen = new Set(tried.concat(item.videoIds || [], ytCache.__dropped[songKey(item)] || []));
   const found = [];
   for (let qi = 0; qi < queries.length && found.length < 12; qi++) {
     let results;
@@ -411,7 +467,7 @@ async function moreVideos(item, device, tried) {
     results.forEach((r, i) => {
       if (seen.has(r.videoId) || isBlocked(r.videoId, device)) return;
       if (titleFit(r.title, want) >= 50 || !artistFits(r.title, want)) return; // must be this song by this singer
-      if (r.rough || (!orig && !isKaraokeTitle(r.title)) || jazzVersion(r.title, want)) return; // and a real karaoke video (with a known title)
+      if (r.rough || (!orig && !isKaraokeTitle(r.title)) || unwanted(r.title, want)) return; // and a real karaoke video (with a known title)
       seen.add(r.videoId);
       found.push({ r, rank: rankResult(r, i, orig ? 'original' : 'karaoke', want) + qi * 3 });
     });
@@ -435,13 +491,15 @@ function resolveQuery(q, mode, want) {
   return resolving.get(key);
 }
 async function matchVideos(q, key, mode, want) {
+  const epoch = memoryEpoch;
   const fav = mode !== 'original' && want && want.title ? await favoriteChannelMatch(want) : null;
   let results = [];
   try {
     try { results = await ytSearch(q); }
     catch (e) { await new Promise(r => setTimeout(r, 2000)); results = await ytSearch(q); } // YouTube sometimes refuses one request
   } catch (e) { if (!fav) throw e; } // the favorite channel's video is enough; the others are only spares
-  results = results.filter(r => !jazzVersion(r.title, want));
+  if (!fav && mode !== 'original' && results.length && results.every(r => r.rough)) throw new Error('YouTube is busy'); // no real answer: ask again later, don't say "no karaoke version"
+  results = results.filter(r => !unwanted(r.title, want));
   if (mode !== 'original') results = results.filter(r => isKaraokeResult(r) && titleFit(r.title, want) < (artistFits(r.title, want) ? 50 : 13)); // singer not named: only a close title match, or "Landlord" plays "Let's Lynch the Landlord"
   // karaoke videos of this song only
   else if (results.some(r => !r.rough)) results = results.filter(r => !r.rough); // Jam: real titles beat guessed ones
@@ -458,7 +516,7 @@ async function matchVideos(q, key, mode, want) {
     .map(x => x.r.videoId);
   // favorite channel's video plays first; the general results stay as spares in case it won't play
   const ids = [...new Set((fav ? fav.ids : []).concat(general))].slice(0, 6);
-  if (ids.length) {
+  if (ids.length && epoch === memoryEpoch) {
     ytCache[key] = ids;
     console.log(`matched "${q}"${fav ? ' [' + fav.handle + ']' : ''}: ` + ids.map(id => `${id}(${(ytCache.__probe[id] || {}).q || '?'}p)`).join(' '));
     saveYtCache();
@@ -477,7 +535,7 @@ const state = {
   settings: Object.assign({ score: true, quality: '1080' }, saved.settings || {}), // quality: TV screen video quality 480 / 720 / 1080
   rev: 0
 };
-[state.nowPlaying].concat(state.queue).forEach(it => { if (it) delete it._resolving; });
+[state.nowPlaying].concat(state.queue).forEach(it => { if (it) { delete it._resolving; delete it._switching; } });
 const saveState = writeJsonSoon(STATE_FILE, () => ({
   nowPlaying: state.nowPlaying, queue: state.queue, history: state.history, volume: state.volume, settings: state.settings
 }));
@@ -493,6 +551,7 @@ const favs = readJson(FAV_FILE, {});
 if (!favs.people || typeof favs.people !== 'object') favs.people = {}; // normalized name -> { name, items: [ref + at] }
 const saveStats = writeJsonSoon(STATS_FILE, () => stats, 1000);
 const saveFavs = writeJsonSoon(FAV_FILE, () => favs, 500);
+const WORKED_SECONDS = 40;   // a version sung this far is the one to use next time
 const MIN_PLAY_SECONDS = 45; // a song counts as played once a screen has played this much of it
 
 function refFromItem(it) { // queue item -> ref
@@ -590,10 +649,16 @@ function advance() {
   changed();
 }
 
+// this song's videos, looked up and in the right order; wider search when every known one was dropped
+async function videosFor(item) {
+  const ids = await resolveQuery(item.query, item.mode, item), out = arrange(item, ids);
+  return out.length || !ids.length ? out : moreVideos(item, 'desktop', ids);
+}
 function prefetch(item) {
-  if (!item || item.type !== 'yt' || (item.videoIds && item.videoIds.length) || item._resolving) return;
+  if (!item || item.type !== 'yt' || !item.query || item._resolving) return;
+  if (item.videoIds && item.videoIds.length) return;
   item._resolving = true;
-  resolveQuery(item.query, item.mode, item).then(ids => {
+  videosFor(item).then(ids => {
     item.videoIds = ids;
     delete item._resolving;
     changed();
@@ -616,8 +681,8 @@ function makeItem(body) {
     return Object.assign(base, {
       type: 'yt', no: s.no, title: s.title, artist: s.artist,
       query: s.q || `${s.title} ${s.artist} karaoke`,
-      videoIds: s.yt ? [s.yt] : []
-    });
+      videoIds: []
+    }, { videoIds: arrange({ query: s.q || `${s.title} ${s.artist} karaoke` }, s.yt ? [s.yt] : []) });
   }
   if (body.type === 'yt') {
     if (!/^[\w-]{11}$/.test(body.videoId || '')) throw new Error('Bad video id');
@@ -647,6 +712,11 @@ function lanUrls() {
   }
   urls.sort((a, b) => (/\/\/192\.168\./.test(b) ? 1 : 0) - (/\/\/192\.168\./.test(a) ? 1 : 0));
   return urls.length ? urls : [`http://localhost:${PORT}`];
+}
+
+function hostNames() {
+  const h = os.hostname().toLowerCase();
+  return /^[a-z][a-z0-9-]*$/.test(h) ? [h + '.local', h] : [];
 }
 
 // ---------------------------------------------------------------- http
@@ -695,6 +765,29 @@ function serveStatic(req, res, pathname) {
   serveFile(req, res, file, MIME[path.extname(file).toLowerCase()] || 'application/octet-stream');
 }
 
+// ---------------------------------------------------------------- is there a newer Kantahan?
+// Once a day (and when someone asks in the options popup) this reads the version number of the latest official release.
+// It only tells; the Windows app can also install it (windows/Launcher.cs). KANTAHAN_UPDATES=off turns the check off.
+const VERSION = (process.env.KANTAHAN_VERSION || readJson(path.join(ROOT, 'package.json'), {}).version || '0.0').split('.').slice(0, 2).join('.');
+const RELEASES = 'https://github.com/P1-ng/kantahan/releases/';
+const UPDATE_FROM = process.env.KANTAHAN_UPDATES || RELEASES;
+const update = { latest: null, at: 0, ok: false };
+function newer(a, b) { const x = a.split('.').map(Number), y = b.split('.').map(Number); return x[0] !== y[0] ? x[0] > y[0] : x[1] > y[1]; }
+async function checkUpdate() {
+  if (UPDATE_FROM === 'off' || Date.now() - update.at < 30000) return; // just asked
+  update.at = Date.now();
+  try {
+    const r = await fetch(UPDATE_FROM + 'latest/download/Kantahan.apk.json', { signal: AbortSignal.timeout(15000), headers: { 'User-Agent': 'Kantahan' } });
+    const v = r.ok ? String((await r.json()).versionName) : '';
+    update.ok = /^\d{1,4}\.\d{1,4}$/.test(v);
+    if (!update.ok) return;
+    if (newer(v, VERSION) && v !== update.latest) console.log(`New version: Kantahan ${v} (this is ${VERSION}). Download: ${RELEASES}latest`);
+    update.latest = v;
+  } catch (e) { update.ok = false; }
+}
+if (UPDATE_FROM !== 'off') { setTimeout(checkUpdate, 10000).unref(); setInterval(checkUpdate, 24 * 3600 * 1000).unref(); }
+function onThisPc(req) { return /^(::1|127\.|::ffff:127\.)/.test(req.socket.remoteAddress || ''); }
+
 async function handleApi(req, res, url) {
   const p = url.pathname;
   const method = req.method;
@@ -724,7 +817,8 @@ async function handleApi(req, res, url) {
   if (p === '/api/info' && method === 'GET') {
     const apk = readJson(APK_INFO_FILE, null);
     return json(res, 200, {
-      urls: lanUrls(), port: PORT, youtubeApi: !!YT_KEY, mediaDir: MEDIA_DIR,
+      urls: lanUrls(), port: PORT, youtubeApi: !!YT_KEY,
+      names: hostNames(), window: !!process.env.KANTAHAN_WINDOW, // names: this computer's name on the Wi-Fi (see tv.js)
       server: 'pc', songs: catalog.songs.length, developer: 'Ping',
       appLatest: apk ? { versionName: apk.versionName, versionCode: apk.versionCode, builtAt: apk.builtAt } : null
     });
@@ -736,6 +830,19 @@ async function handleApi(req, res, url) {
     if (gz) h['Content-Encoding'] = 'gzip';
     res.writeHead(200, h);
     return res.end(out);
+  }
+  if (p === '/api/update' && method === 'GET') {
+    if (url.searchParams.get('check') === '1') await checkUpdate();
+    return json(res, 200, {
+      version: VERSION, latest: update.latest, ok: update.ok, off: UPDATE_FROM === 'off', newer: !!update.latest && newer(update.latest, VERSION),
+      kind: process.env.KANTAHAN_WINDOW ? 'windows' : 'server', page: RELEASES + 'latest',
+      canInstall: process.env.KANTAHAN_CAN_UPDATE === '1' && onThisPc(req) // the installed Windows app, asked from that same PC
+    });
+  }
+  if (p === '/api/memory' && method === 'GET') return json(res, 200, { songs: memoryCount() });
+  if (p === '/api/ping' && method === 'GET') { // a TV screen opened by number checks if this computer's name works too
+    res.writeHead(200, { 'Content-Type': 'application/json', 'Cache-Control': 'no-store', 'Access-Control-Allow-Origin': '*' });
+    return res.end('{"app":"kantahan"}');
   }
   if (p === '/api/song' && method === 'GET') return json(res, 200, { song: catalogByNo.get(Number(url.searchParams.get('no'))) || null });
   if (p === '/api/local' && method === 'GET') {
@@ -765,7 +872,7 @@ async function handleApi(req, res, url) {
     if (!item) return json(res, 404, { error: 'Item not in queue' });
     if (item.type !== 'yt') return json(res, 200, { videoIds: [] });
     if (url.searchParams.get('more') === '1') { // a screen tried every video and YouTube refused them all
-      const device = url.searchParams.get('device') === 'mobile' ? 'mobile' : 'desktop';
+      const device = deviceOf(url.searchParams.get('device'));
       const tried = String(url.searchParams.get('tried') || '').split(',').filter(v => /^[\w-]{11}$/.test(v));
       try {
         const more = await moreVideos(item, device, tried);
@@ -775,7 +882,7 @@ async function handleApi(req, res, url) {
     }
     if (item.videoIds && item.videoIds.length) return json(res, 200, { videoIds: item.videoIds });
     try {
-      const ids = await resolveQuery(item.query, item.mode, item);
+      const ids = await videosFor(item);
       if (ids.length || !(item.videoIds && item.videoIds.length)) item.videoIds = ids; // never replace found videos with nothing
       changed();
       return json(res, 200, { videoIds: item.videoIds });
@@ -845,9 +952,58 @@ async function handleApi(req, res, url) {
       if (body.from && body.from !== leaderId()) return json(res, 200, { ok: true, ignored: 'not the leader' });
       if (state.nowPlaying && body.id === state.nowPlaying.id && typeof body.t === 'number') {
         const vid = /^[\w-]{11}$/.test(body.vid || '') ? body.vid : null;
-        lastProgress = { id: body.id, t: body.t, at: Date.now() };
+        lastProgress = { id: body.id, t: body.t, at: Date.now(), vid, device: deviceOf(body.device) };
+        if (vid && body.t >= WORKED_SECONDS && (state.nowPlaying.videoIds || []).includes(vid)) rememberWorked(state.nowPlaying, vid);
         toScreens('progress', { id: body.id, t: body.t, vid, playing: body.playing !== false });
       }
+      return json(res, 200, { ok: true });
+    }
+    case '/api/version': {
+      // 🔁 Ibang version: drop the video playing now and restart the song with the next best one
+      const np = state.nowPlaying;
+      if (!np || (body.id && body.id !== np.id)) return json(res, 409, { error: 'Lumipat na ang kanta.' });
+      if (np.type !== 'yt' || !np.query) return json(res, 400, { error: 'Isang video lang ang kantang ito.' });
+      if (np._switching) return json(res, 409, { error: 'Naghahanap na ng ibang version…' });
+      np._switching = true;
+      try {
+        const lp = lastProgress && lastProgress.id === np.id ? lastProgress : null;
+        const cur = (lp && lp.vid) || (np.videoIds || [])[0], device = lp ? lp.device : 'desktop';
+        if (!cur) return json(res, 409, { error: 'Hinahanap pa ang video. Subukan ulit mamaya.' });
+        const ok = v => v !== cur && !isBlocked(v, device);
+        let rest = (np.videoIds || []).filter(ok);
+        if (!rest.length) rest = (await moreVideos(np, device, [cur])).filter(ok);
+        if (state.nowPlaying !== np) return json(res, 409, { error: 'Lumipat na ang kanta.' });
+        if (!rest.length) return json(res, 404, { error: 'Walang ibang version ang kantang ito. Tuloy lang ang kasalukuyan.' });
+        const key = songKey(np), gone = ytCache.__dropped[key] || (ytCache.__dropped[key] = []);
+        if (!gone.includes(cur)) gone.push(cur);
+        const wk = pickKey(np.query, np.mode);
+        if (ytCache.__worked[wk] === cur) delete ytCache.__worked[wk];
+        saveYtCache();
+        np.videoIds = rest;
+        lastProgress = null;
+        state.paused = false;
+        broadcast('cmd', { action: 'version', id: np.id, videoIds: rest });
+        console.log(`[${new Date().toLocaleTimeString()}] other version of "${np.title}": ${cur} -> ${rest[0]}`);
+      } finally { delete np._switching; }
+      changed();
+      return json(res, 200, { ok: true, left: np.videoIds.length });
+    }
+    case '/api/memory/clear': {
+      const songs = clearMemory();
+      changed();
+      return json(res, 200, { ok: true, songs });
+    }
+    case '/api/update/install': {
+      if (process.env.KANTAHAN_CAN_UPDATE !== '1') return json(res, 404, { error: 'Not found' });
+      if (!onThisPc(req)) return json(res, 403, { error: 'Sa PC lang na ito.' });
+      console.log('::update'); // the launcher downloads, verifies and installs
+      return json(res, 200, { ok: true });
+    }
+    case '/api/open-window': {
+      // Windows app only: ask the launcher to open the TV screen in Kantahan's own window. Only from this very PC.
+      if (!process.env.KANTAHAN_WINDOW) return json(res, 404, { error: 'Not found' });
+      if (!onThisPc(req)) return json(res, 403, { error: 'Sa PC lang na ito.' });
+      console.log('::open-tv');
       return json(res, 200, { ok: true });
     }
     case '/api/score': {
@@ -892,9 +1048,9 @@ async function handleApi(req, res, url) {
     case '/api/history/clear': { state.history = []; changed(); return json(res, 200, { ok: true }); }
     case '/api/blocked': {
       // a screen says YouTube refused this video on its kind of device (phone or computer)
-      const vid = String(body.videoId || ''), device = body.device === 'mobile' ? 'mobile' : 'desktop';
+      const vid = String(body.videoId || ''), device = deviceOf(body.device);
       if (!/^[\w-]{11}$/.test(vid)) return json(res, 400, { error: 'Bad video id' });
-      const b = ytCache.__blocked[vid] || (ytCache.__blocked[vid] = {});
+      const b = ytCache.__refused[vid] || (ytCache.__refused[vid] = {});
       b[device] = Date.now();
       b.code = Number(body.code) || 0;
       saveYtCache();
@@ -924,9 +1080,54 @@ async function handleApi(req, res, url) {
   return json(res, 404, { error: 'Not found' });
 }
 
+// ---------------------------------------------------------------- who may talk to this server
+// There is no login: people at home just join. So everything that isn't "someone at home, on Kantahan's own page" is turned away.
+const ALLOW_PUBLIC = process.env.ALLOW_PUBLIC === '1'; // only behind your own login / VPN gateway
+const PUBLIC_HOST = (() => { try { return new URL(PUBLIC_URL).hostname.toLowerCase(); } catch (e) { return ''; } })();
+function homeAddress(a) { // this device or a home network, never an internet address
+  a = String(a || '').toLowerCase().replace(/^::ffff:/, '').replace(/%.*$/, '');
+  if (a === '::1' || /^f[cd][0-9a-f]{2}:/.test(a) || /^fe[89ab][0-9a-f]:/.test(a)) return true;
+  const p = a.split('.').map(Number);
+  if (p.length !== 4 || p.some(n => !(n >= 0 && n <= 255))) return false;
+  return p[0] === 10 || p[0] === 127 || (p[0] === 192 && p[1] === 168) || (p[0] === 172 && p[1] >= 16 && p[1] <= 31) ||
+    (p[0] === 169 && p[1] === 254) || (p[0] === 100 && p[1] >= 64 && p[1] <= 127);
+}
+// A hostile website can point its own name at this address ("DNS rebinding"). Home names never look like that:
+// a number, a plain computer name, or a name ending in .local / .lan / .home and the like.
+function homeName(host) {
+  let h;
+  try { h = new URL('http://' + host).hostname.toLowerCase(); } catch (e) { return false; }
+  return /^[\d.]+$/.test(h) || h[0] === '[' || !h.includes('.') || /\.(local|localhost|lan|home|internal|home\.arpa)$/.test(h) || (!!PUBLIC_HOST && h === PUBLIC_HOST);
+}
+const buckets = new Map(); // address -> { at, n, look }
+setInterval(() => buckets.clear(), 60000).unref();
+function tooMany(req, pathname) { // per device and minute: plenty for a party, not for a flood
+  if (PUBLIC_HOST) return false; // behind a proxy everyone shares one address
+  const ip = req.socket.remoteAddress, b = buckets.get(ip) || { n: 0, look: 0 };
+  buckets.set(ip, b);
+  if (pathname === '/api/search' || pathname === '/api/resolve' || pathname === '/api/version') return ++b.look > 90; // these ask YouTube
+  return ++b.n > 1500;
+}
+function refuse(req, pathname) { // -> status code, or 0 when welcome
+  if (!ALLOW_PUBLIC && !homeAddress(req.socket.remoteAddress)) return 403;
+  if (!homeName(req.headers.host || '')) return 403;
+  if (req.method !== 'GET' && req.method !== 'HEAD') { // commands only from Kantahan's own pages, not from other websites
+    const o = req.headers.origin, site = req.headers['sec-fetch-site'];
+    let from = null;
+    if (o) { try { from = new URL(o).host; } catch (e) { from = ''; } }
+    if (from !== null && from !== String(req.headers.host).toLowerCase() && !(PUBLIC_HOST && from.split(':')[0] === PUBLIC_HOST)) return 403;
+    if (site && site !== 'same-origin' && site !== 'none') return 403;
+  }
+  return tooMany(req, pathname) ? 429 : 0;
+}
+
 const server = http.createServer((req, res) => {
   let url;
-  try { url = new URL(req.url, 'http://x'); } catch (e) { res.writeHead(400); return res.end(); }
+  try { url = new URL(req.url, 'http://x'); decodeURIComponent(url.pathname); } catch (e) { res.writeHead(400); return res.end(); }
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'"); // other sites can't put Kantahan inside their page
+  const no = refuse(req, url.pathname);
+  if (no) return json(res, no, { error: no === 429 ? 'Sandali lang, masyadong mabilis.' : 'Para sa home network lang.' });
   if (url.pathname.startsWith('/api/')) {
     return handleApi(req, res, url).catch(e => { console.error(e); try { json(res, 500, { error: e.message }); } catch (_) { /* ignore */ } });
   }
@@ -941,6 +1142,17 @@ const server = http.createServer((req, res) => {
   }
   if (req.method !== 'GET' && req.method !== 'HEAD') { res.writeHead(405); return res.end(); }
   serveStatic(req, res, url.pathname);
+});
+
+server.headersTimeout = 15000;   // slow or half-open requests are dropped
+server.requestTimeout = 30000;
+server.maxConnections = 400;
+const open = new Map(); // address -> open connections
+server.on('connection', s => {
+  const ip = s.remoteAddress, n = (open.get(ip) || 0) + 1;
+  open.set(ip, n);
+  s.on('close', () => { const k = open.get(ip) - 1; if (k > 0) open.set(ip, k); else open.delete(ip); });
+  if (n > 60 && !PUBLIC_HOST) s.destroy(); // one device never needs this many
 });
 
 server.listen(PORT, process.env.HOST || '0.0.0.0', () => {

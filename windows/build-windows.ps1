@@ -1,11 +1,11 @@
 # Builds the Windows downloads into dist\: Kantahan-Setup.exe (installer) and Kantahan-Portable.zip.
 #   .\windows\build-windows.ps1 -Version 1.27
 # Needs nothing extra: uses the C# compiler that ships with Windows, and copies this PC's node.exe (Node 18+, x64).
-param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+$')][string]$Version, [string]$Node = "$env:ProgramFiles\nodejs\node.exe")
+param([Parameter(Mandatory)][ValidatePattern('^\d+\.\d+$')][string]$Version, [string]$Node = "$env:ProgramFiles\nodejs\node.exe", [switch]$TestBuild) # -TestBuild: installs as "Kantahan Test", next to the real one
 $ErrorActionPreference = 'Stop'
 $proj = $PSScriptRoot
 $web = Split-Path $proj -Parent
-$dist = Join-Path $web 'dist'
+$dist = Join-Path $web $(if ($TestBuild) { 'dist-test' } else { 'dist' })
 $work = Join-Path $env:TEMP 'kantahan-win-build'
 $csc = "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 if (Test-Path $work) { Remove-Item $work -Recurse -Force }
@@ -36,6 +36,7 @@ foreach ($n in 'Launcher', 'Setup') {
 }
 Set-Content "$work\app.manifest" -Encoding UTF8 '<?xml version="1.0" encoding="utf-8"?><assembly manifestVersion="1.0" xmlns="urn:schemas-microsoft-com:asm.v1"><trustInfo xmlns="urn:schemas-microsoft-com:asm.v3"><security><requestedPrivileges><requestedExecutionLevel level="asInvoker" uiAccess="false"/></requestedPrivileges></security></trustInfo><application xmlns="urn:schemas-microsoft-com:asm.v3"><windowsSettings><dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true</dpiAware></windowsSettings></application></assembly>'
 $common = '/nologo', '/optimize+', '/target:winexe', '/platform:x64', '/codepage:65001', "/win32icon:$work\kantahan.ico", "/win32manifest:$work\app.manifest", '/r:System.Windows.Forms.dll', '/r:System.Drawing.dll', '/r:System.IO.Compression.dll', '/r:System.IO.Compression.FileSystem.dll'
+if ($TestBuild) { $common += '/define:TESTBUILD' }
 & $csc @common "/out:$pkg\Kantahan.exe" "$proj\Launcher.cs" "$work\Launcher.Info.cs"; if ($LASTEXITCODE) { throw 'launcher failed to compile' }
 
 # --- the app
