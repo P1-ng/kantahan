@@ -74,10 +74,12 @@ if ($NotesOnly) {
 $apk = Join-Path $web 'Kantahan.apk'
 $info = Get-Content "$apk.json" -Raw | ConvertFrom-Json
 $notes = Get-Notes $info.versionName
-if (-not $notes) { throw "CHANGELOG.md has no notes for $($info.versionName). Rename '## Unreleased' to '## $($info.versionName) - $(Get-Date -Format yyyy-MM-dd)', add a fresh empty '## Unreleased' above it, then run this again." }
+if (-not $notes) { throw "CHANGELOG.md has no notes for $($info.versionName). Rename '## Unreleased' to '## $($info.versionName) - $(Get-Date -Format yyyy-MM-dd)', add a fresh empty '## Unreleased' above it, run node tools\versions-table.js, then run this again." }
 $hash = (Get-FileHash $apk -Algorithm SHA256).Hash.ToLower()
 if ($info.sha256 -ne $hash) { throw "Kantahan.apk.json doesn't match Kantahan.apk - rebuild with build-apk.ps1" }
 if ($info.app -ne 'kantahan') { throw "Kantahan.apk.json has no app name - rebuild with build-apk.ps1" }
+node "$web\tools\versions-table.js" --check
+if ($LASTEXITCODE -ne 0) { throw 'update the Versions table in README.md, then commit and push' }
 if ($info.versionName -match 'test') { throw "This is a test build ($($info.versionName)); only official builds go online" }
 
 
