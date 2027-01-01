@@ -2,7 +2,7 @@
 
 **Turn any TV and a few phones into a videoke.** The TV is the stage, and every phone on your Wi-Fi is a songbook and remote. Scan the QR code, pick a song, sing.
 
-Kantahan runs on your own Windows PC, Linux server or Android phone. No account, no ads of its own, no subscription. It was made for Filipino family gatherings, so it knows its OPM: 50,083 songs from classics and banda to bagong OPM, plus English hits across every genre.
+Kantahan runs on your own Windows PC, Linux server or Android phone. No account, no ads of its own, no subscription. It was made for Filipino family gatherings, so it knows its OPM: 50,084 songs from classics and banda to bagong OPM, plus English hits across every genre.
 
 ## ⬇️ Download
 
@@ -28,12 +28,32 @@ Each version, with what changed since the one before it. Click a version's chang
 <tr>
 <td valign="top">
 
-[**1.28**](https://github.com/P1-ng/kantahan/releases/tag/v1.28) · latest<br>2026-12-28<br><br>[Windows](https://github.com/P1-ng/kantahan/releases/download/v1.28/Kantahan-Setup.exe)<br>[Portable](https://github.com/P1-ng/kantahan/releases/download/v1.28/Kantahan-Portable.zip)<br>[Android](https://github.com/P1-ng/kantahan/releases/download/v1.28/Kantahan.apk)<br>[Linux](https://github.com/P1-ng/kantahan/releases/download/v1.28/kantahan-linux.tar.gz)
+[**1.29**](https://github.com/P1-ng/kantahan/releases/tag/v1.29) · latest<br>2027-01-02<br><br>[Windows](https://github.com/P1-ng/kantahan/releases/download/v1.29/Kantahan-Setup.exe)<br>[Portable](https://github.com/P1-ng/kantahan/releases/download/v1.29/Kantahan-Portable.zip)<br>[Android](https://github.com/P1-ng/kantahan/releases/download/v1.29/Kantahan.apk)<br>[Linux](https://github.com/P1-ng/kantahan/releases/download/v1.29/kantahan-linux.tar.gz)
 
 </td>
 <td valign="top">
 
 <details open>
+<summary><b>3 changes since 1.28</b></summary>
+
+- **TV corner QR** shows for 10 seconds when a song starts and again with the score. No more popping up mid-song.
+- **YouTube picks that won't play** switch to another version of the same song by the same singer. The
+  picked video's title decides, helped by what it has in common with the words searched.
+- **New songs:** Always by Atlantic Starr (#70084).
+
+</details>
+
+</td>
+</tr>
+<tr>
+<td valign="top">
+
+[**1.28**](https://github.com/P1-ng/kantahan/releases/tag/v1.28)<br>2026-12-28<br><br>[Windows](https://github.com/P1-ng/kantahan/releases/download/v1.28/Kantahan-Setup.exe)<br>[Portable](https://github.com/P1-ng/kantahan/releases/download/v1.28/Kantahan-Portable.zip)<br>[Android](https://github.com/P1-ng/kantahan/releases/download/v1.28/Kantahan.apk)<br>[Linux](https://github.com/P1-ng/kantahan/releases/download/v1.28/kantahan-linux.tar.gz)
+
+</td>
+<td valign="top">
+
+<details>
 <summary><b>14 changes since 1.27</b></summary>
 
 - **Many more songs play.** YouTube was refusing music videos because Kantahan opened its TV screen by number
@@ -200,7 +220,7 @@ Older versions are kept for reference; the latest is the safest choice. Android 
 
 ## What it does
 
-- **Songbook of 50,083 numbered songs.** Search by title, singer or number, or browse by category and genre. You can also search all of YouTube and save what you find.
+- **Songbook of 50,084 numbered songs.** Search by title, singer or number, or browse by category and genre. You can also search all of YouTube and save what you find.
 - **Finds the karaoke version for you.** It looks in good karaoke channels first and skips tutorials, covers and videos that can't be played.
 - **TV stage** with the singer's name, who's next, a videoke-style score, and a QR code for joining.
 - **Lyrics on your phone**, in sync with the TV.

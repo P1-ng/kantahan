@@ -6,6 +6,13 @@ Staged changes collect under **Unreleased** and become the next version's notes 
 
 ## Unreleased
 
+## 1.29 — 2027-01-02
+
+- **TV corner QR** shows for 10 seconds when a song starts and again with the score. No more popping up mid-song.
+- **YouTube picks that won't play** switch to another version of the same song by the same singer. The
+  picked video's title decides, helped by what it has in common with the words searched.
+- **New songs:** Always by Atlantic Starr (#70084).
+
 ## 1.28 — 2026-12-28
 
 - **Many more songs play.** YouTube was refusing music videos because Kantahan opened its TV screen by number

@@ -176,7 +176,7 @@
     var np = s.nowPlaying;
     if (!np) { stopAll(); current = null; show($('idle'), true); hideBanner(); stopQrCycle(); show($('cornerQr'), false); placeKantaBtn(); return; }
     show($('cornerQr'), true); // the waiting screen has the big QR; during songs keep a small one in the corner
-    qrCycleFor(np.id);         // ...that slides in for 10 s at the start of each song, then every minute
+    qrCycleFor(np.id);         // ...that slides in for 10 s at the start of each song, and again with the score
     placeKantaBtn();
     if (!current || current.id !== np.id) { hideScore(); playItem(np); }
     else if (np.type === 'yt' && (!candidates.length) && np.videoIds && np.videoIds.length && askedMore !== np.id) {
@@ -225,18 +225,17 @@
   // ------------------------------------------------------------ playback
   // corner QR during a song: slides in from the right for 10 s when the song starts, slides out for 1 min,
   // then in again for 10 s, and so on, so it doesn't cover the lyrics the whole song
-  var QR_SHOW_MS = 10000, QR_HIDE_MS = 60000;
+  var QR_SHOW_MS = 10000;
   var qrSong = null, qrTimer = null;
   function qrPeek() {
     var q = $('cornerQr');
     q.classList.remove('tucked');                 // slide in
     qrTimer = setTimeout(function () {
-      q.classList.add('tucked');                  // slide out
-      qrTimer = setTimeout(qrPeek, QR_HIDE_MS);
+      q.classList.add('tucked');                  // slide out; it's back while the score shows
     }, QR_SHOW_MS);
   }
   function qrCycleFor(songId) {
-    if (qrSong === songId) return;                // same song: keep the running cycle
+    if (qrSong === songId) return;                // same song: it had its 10 seconds
     stopQrCycle();
     qrSong = songId;
     var q = $('cornerQr');
@@ -245,6 +244,12 @@
     qrPeek();
   }
   function stopQrCycle() { clearTimeout(qrTimer); qrTimer = null; qrSong = null; }
+  function qrWithScore(on) {
+    var q = $('cornerQr');
+    if (on) clearTimeout(qrTimer);
+    q.classList.toggle('onscore', on);            // in front of the score screen
+    q.classList.toggle('tucked', !on);
+  }
 
   function playItem(item) {
     current = item;
@@ -490,7 +495,7 @@
     var mine = pre, vid = usable(nx.videoIds)[0];
     if (mine.tries++ > 5) return;
     if (!vid) {
-      if (mine.more || !nx.query) return;
+      if (mine.more) return;
       mine.more = true;
       api('/api/resolve?item=' + encodeURIComponent(nx.id) + '&more=1&device=' + DEVICE + '&tried=').then(function (r) {
         if (pre === mine && r.videoIds && r.videoIds.length) preTry({ id: nx.id, query: nx.query, videoIds: r.videoIds });
@@ -819,6 +824,7 @@
     $('scoreMsg').textContent = '';
     $('scoreSub').textContent = item ? item.singer + ' · ' + item.title : '';
     show($('score'), true);
+    qrWithScore(true);
     hideBanner();
     var n = 0;
     var tick = setInterval(function () {
@@ -833,7 +839,11 @@
     clearTimeout(scoreTimer);
     scoreTimer = setTimeout(function () { clearInterval(tick); hideScore(); if (done) done(); }, 7000);
   }
-  function hideScore() { clearTimeout(scoreTimer); show($('score'), false); }
+  function hideScore() {
+    clearTimeout(scoreTimer);
+    if (!$('score').classList.contains('hidden')) qrWithScore(false);
+    show($('score'), false);
+  }
 
   function fanfare(n) {
     try {

@@ -453,9 +453,89 @@ function blockedLists() { // only for the songs on screen and coming up, to keep
   });
   return out;
 }
+// ---- a pick from the YouTube tab is one exact video. When it won't play, its title tells which song it is, so another
+// upload of that same song by the same singer can take over ("Always - Atlantic Starr (Karaoke Version)").
+const EXTRA_WORDS = /karaoke|videoke|minus ?one|instrumental|sing ?-?along|(?:lower|higher|female|male|original) key|\bofficial\b|\b(?:music|lyrics?) video\b|\bvideo\b|\baudio\b|\bwith lyrics\b|\blyrics?\b|\bvisualizer\b|\bremaster(?:ed)?\b(?: \d{4})?|\bhigh quality\b|\b(?:hq|hd|4k|mv)\b|\bversion\b|\bno vocals?\b|\bbacking track\b/gi;
+function songWords(s) { // the words that name the song and singer
+  return normalize(String(s || '').replace(/\b(?:ft|feat|featuring)\b.*$/i, '').replace(EXTRA_WORDS, ' ')).split(' ').filter(w => w && !/^(?:the|a|an|and|of|by|from|in|style)$/.test(w));
+}
+// -> [{ karaoke, words, exact }], best first; empty when the title doesn't say.
+// The picked video's own title is the base. The words searched for are compared with it: what they share shows which parts
+// of the title are the song and singer. Searched words that share nothing with the title are ignored.
+function songsOfVideo(title, channel, search) {
+  const karaoke = /karaoke|videoke|minus ?one|sing ?-?along/i.test(title || '');
+  const own = new Set(normalize(channel).split(' '));
+  const parts = String(title || '').replace(/\b(?:in the style of|made famous by|popularized by|originally by|by)\b/gi, '|')
+    .split(/[|()\[\]{}•:~–—"“”]|\s[-/]\s/).map(songWords)
+    .filter(p => p.length && !(karaoke && p.every(w => own.has(w)))); // not the karaoke channel's own name
+  if (!parts.length) return [];
+  const asked = [...new Set(songWords(search))], shares = p => p.some(w => asked.includes(w));
+  if (parts.length > 1) {
+    const two = parts.filter(shares).concat(parts.filter(p => !shares(p)));
+    return [{ karaoke, words: [...new Set(two[0].concat(two[1]))], exact: false }];
+  }
+  const artist = karaoke ? [] : normalize(String(channel || '').replace(/([a-z])([A-Z])/g, '$1 $2').replace(/VEVO|- Topic|\b(?:official|music|channel|tv)\b/gi, ' ')).split(' ').filter(Boolean);
+  const own1 = { karaoke, words: [...new Set(parts[0].concat(artist))], exact: !artist.length }; // no singer named: only the very same words will do
+  // "Always karaoke", found by searching "always atlantic starr": the whole title was searched for, so the rest is the singer
+  const more = parts[0].every(w => asked.includes(w)) ? asked.filter(w => !parts[0].includes(w)) : [];
+  if (!more.length) return [own1];
+  const both = { karaoke, words: [...new Set(parts[0].concat(more))], exact: false };
+  return karaoke ? [both, own1] : [own1, both]; // originals: the channel is usually the singer
+}
+function sameSong(song, r) {
+  const words = new Set(songWords(String(r.title || '').replace(/[()\[\]{}]/g, ' '))), ch = normalize(r.channel).replace(/ /g, '');
+  if (!song.words.every(w => words.has(w) || (!song.karaoke && w.length > 2 && ch.includes(w)))) return false;
+  const own = new Set(normalize(r.channel).split(' ')), extra = [...words].filter(w => !song.words.includes(w) && !own.has(w)).length;
+  return extra <= (song.exact ? 0 : 4);
+}
+// The title and channel of the very video that was picked, asked from YouTube itself. The words someone searched for never
+// decide the song: an unreadable results page shows those as a stand-in title, with no channel, and then the answer is null.
+async function pickedVideo(item, id) {
+  try {
+    const o = await fetch('https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=' + id, { signal: AbortSignal.timeout(15000) });
+    if (o.ok) { const j = await o.json(); if (j.title) return { title: j.title, channel: j.author_name || '' }; }
+  } catch (e) { /* try its page */ }
+  try { // playback on other sites turned off: only its own page tells
+    const m = /"videoDetails":\{"videoId":"([\w-]{11})","title":("(?:[^"\\]|\\.)*")[\s\S]*?"author":("(?:[^"\\]|\\.)*")/.exec(await ytPage('https://www.youtube.com/watch?v=' + id));
+    if (m && m[1] === id) return { title: JSON.parse(m[2]), channel: JSON.parse(m[3]) };
+  } catch (e) { /* removed, or YouTube is busy */ }
+  return item.artist ? { title: item.title, channel: item.artist } : null; // as YouTube listed it when it was picked
+}
+async function otherUploads(item, device, tried) {
+  const first = (item.videoIds || [])[0], picked = first && await pickedVideo(item, first);
+  if (!picked) return [];
+  if (!item.artist) { item.title = clean(picked.title, 150); item.artist = clean(picked.channel, 80); } // show the real title too
+  const seen = new Set(tried.concat(item.videoIds || [])), found = [], asks = [];
+  for (const song of songsOfVideo(picked.title, picked.channel, item.search)) {
+    const q = song.words.join(' ');
+    (song.karaoke ? [q + ' karaoke', q + ' videoke'] : [q + ' official', q + ' lyrics']).forEach((query, n) => asks.push({ song, query, first: !n }));
+  }
+  let song = null;
+  for (const a of asks) {
+    if (a.first && found.length) break; // the better reading of the title already found some
+    song = a.song;
+    const query = a.query;
+    let results;
+    try { results = await ytSearch(query); } catch (e) { continue; }
+    results.forEach((r, i) => {
+      if (seen.has(r.videoId) || r.rough || isBlocked(r.videoId, device) || !sameSong(song, r)) return;
+      if (song.karaoke ? !isKaraokeTitle(r.title) || unwanted(r.title, { title: picked.title }) : NOT_ORIGINAL.test(r.title) && !NOT_ORIGINAL.test(picked.title)) return;
+      seen.add(r.videoId);
+      found.push({ id: r.videoId, rank: rankResult(r, i, song.karaoke ? 'karaoke' : 'original', null) - (CHANNELS.priority.includes(r.channelHandle) ? 20 : 0) });
+    });
+    if (found.length >= 4) break;
+  }
+  const top = found.sort((a, b) => a.rank - b.rank).slice(0, 6);
+  const ok = await Promise.all(top.map(x => probeVideo(x.id)));
+  const ids = top.filter((x, i) => ok[i].embed).map(x => x.id);
+  console.log(`[${new Date().toLocaleTimeString()}] YouTube pick "${picked.title}" (${first}) won't play; same song: ${ids.join(' ') || 'none'}`);
+  return ids;
+}
+
 // every candidate was refused on this kind of device: search wider for other uploads of the same song
 async function moreVideos(item, device, tried) {
-  if (!item.title || !item.query) return []; // a YouTube-tab pick is one exact video; nothing else to try
+  if (!item.title) return [];
+  if (!item.query) return otherUploads(item, device, tried); // picked in the YouTube tab
   const orig = item.mode === 'original', want = { title: item.title, artist: item.artist };
   const base = (item.title + ' ' + (item.artist || '')).trim();
   const queries = orig ? [base + ' lyrics', base + ' audio', base] : [base + ' karaoke', base + ' karaoke lyrics', base + ' videoke'];
@@ -686,7 +766,7 @@ function makeItem(body) {
   }
   if (body.type === 'yt') {
     if (!/^[\w-]{11}$/.test(body.videoId || '')) throw new Error('Bad video id');
-    return Object.assign(base, { type: 'yt', title: clean(body.title, 150) || 'YouTube video', artist: clean(body.channel, 80), query: '', videoIds: [body.videoId] });
+    return Object.assign(base, { type: 'yt', title: clean(body.title, 150) || 'YouTube video', artist: clean(body.channel, 80), query: '', search: clean(body.search, 120), videoIds: [body.videoId] });
   }
   if (body.type === 'local') {
     scanLocal();

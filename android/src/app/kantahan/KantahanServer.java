@@ -862,11 +862,156 @@ public class KantahanServer {
         return Json.map("mobile", mobile, "desktop", desktop, "ip", ip);
     }
 
+    // ---- a pick from the YouTube tab is one exact video. When it won't play, its title tells which song it is, so another
+    // upload of that same song by the same singer can take over ("Always - Atlantic Starr (Karaoke Version)").
+    private static final Pattern EXTRA_WORDS = Pattern.compile("karaoke|videoke|minus ?one|instrumental|sing ?-?along|(?:lower|higher|female|male|original) key|\\bofficial\\b|\\b(?:music|lyrics?) video\\b|\\bvideo\\b|\\baudio\\b|\\bwith lyrics\\b|\\blyrics?\\b|\\bvisualizer\\b|\\bremaster(?:ed)?\\b(?: \\d{4})?|\\bhigh quality\\b|\\b(?:hq|hd|4k|mv)\\b|\\bversion\\b|\\bno vocals?\\b|\\bbacking track\\b", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SAYS_KARAOKE = Pattern.compile("karaoke|videoke|minus ?one|sing ?-?along", Pattern.CASE_INSENSITIVE);
+
+    /** The words that name the song and singer. */
+    private static List<String> songWords(String s) {
+        String t = EXTRA_WORDS.matcher((s == null ? "" : s).replaceAll("(?i)\\b(?:ft|feat|featuring)\\b.*$", "")).replaceAll(" ");
+        List<String> out = new ArrayList<>();
+        for (String w : normalize(t).split(" ")) if (!w.isEmpty() && !w.matches("the|a|an|and|of|by|from|in|style") && !out.contains(w)) out.add(w);
+        return out;
+    }
+
+    private static List<String> words(String s) { return java.util.Arrays.asList(normalize(s).split(" ")); }
+
+    static final class SongOf { boolean karaoke, exact; List<String> words = new ArrayList<>(); }
+
+    /**
+     * Best first; empty when the title doesn't say. The picked video's own title is the base. The words searched for are
+     * compared with it: what they share shows which parts of the title are the song and singer. Searched words that share
+     * nothing with the title are ignored.
+     */
+    static List<SongOf> songsOfVideo(String title, String channel, String search) {
+        List<SongOf> out = new ArrayList<>();
+        if (title == null) return out;
+        SongOf s = new SongOf();
+        s.karaoke = SAYS_KARAOKE.matcher(title).find();
+        List<String> own = words(channel);
+        List<List<String>> parts = new ArrayList<>();
+        for (String p : title.replaceAll("(?i)\\b(?:in the style of|made famous by|popularized by|originally by|by)\\b", "|").split("[|()\\[\\]{}\u2022:~\u2013\u2014\"\u201c\u201d]|\\s[-/]\\s")) {
+            List<String> w = songWords(p);
+            if (!w.isEmpty() && !(s.karaoke && own.containsAll(w))) parts.add(w); // not the karaoke channel's own name
+        }
+        if (parts.isEmpty()) return out;
+        out.add(s);
+        List<String> asked = songWords(search);
+        if (parts.size() > 1) {
+            List<List<String>> two = new ArrayList<>();
+            for (List<String> p : parts) if (!Collections.disjoint(p, asked)) two.add(p);
+            for (List<String> p : parts) if (Collections.disjoint(p, asked)) two.add(p);
+            for (int k = 0; k < 2; k++) for (String w : two.get(k)) if (!s.words.contains(w)) s.words.add(w);
+            return out;
+        }
+        s.words.addAll(parts.get(0));
+        s.exact = true; // no singer named: only the very same words will do
+        if (!s.karaoke && channel != null)
+            for (String w : words(channel.replaceAll("([a-z])([A-Z])", "$1 $2").replaceAll("(?i)VEVO|- Topic|\\b(?:official|music|channel|tv)\\b", " ")))
+                if (!w.isEmpty()) { s.exact = false; if (!s.words.contains(w)) s.words.add(w); }
+        // "Always karaoke", found by searching "always atlantic starr": the whole title was searched for, so the rest is the singer
+        if (asked.containsAll(parts.get(0)) && asked.size() > parts.get(0).size()) {
+            SongOf both = new SongOf();
+            both.karaoke = s.karaoke;
+            both.words.addAll(parts.get(0));
+            for (String w : asked) if (!both.words.contains(w)) both.words.add(w);
+            out.add(s.karaoke ? 0 : 1, both); // originals: the channel is usually the singer
+        }
+        return out;
+    }
+
+    static boolean sameSong(SongOf song, String title, String channel) {
+        List<String> w = songWords(title == null ? "" : title.replaceAll("[()\\[\\]{}]", " ")), own = words(channel);
+        String ch = normalize(channel).replace(" ", "");
+        for (String x : song.words) if (!w.contains(x) && (song.karaoke || x.length() <= 2 || !ch.contains(x))) return false;
+        int extra = 0;
+        for (String x : w) if (!song.words.contains(x) && !own.contains(x)) extra++;
+        return extra <= (song.exact ? 0 : 4);
+    }
+
+    private static final Pattern VIDEO_DETAILS = Pattern.compile("\"videoDetails\":\\{\"videoId\":\"([\\w-]{11})\",\"title\":(\"(?:[^\"\\\\]|\\\\.)*+\")");
+    private static final Pattern VIDEO_AUTHOR = Pattern.compile("\"author\":(\"(?:[^\"\\\\]|\\\\.)*+\")");
+
+    /**
+     * {title, channel} of the very video that was picked, asked from YouTube itself. The words someone searched for never
+     * decide the song: an unreadable results page shows those as a stand-in title, with no channel, and then this is null.
+     */
+    private String[] pickedVideo(Map<String, Object> item, String id) {
+        try {
+            Map<String, Object> j = Json.obj(Json.parse(httpGet("https://www.youtube.com/oembed?format=json&url=https://www.youtube.com/watch?v=" + id, 15000)));
+            String t = j == null ? null : Json.str(j.get("title")), c = j == null ? null : Json.str(j.get("author_name"));
+            if (t != null && !t.isEmpty()) return new String[]{t, c == null ? "" : c};
+        } catch (Exception e) { /* try its page */ }
+        try { // playback on other sites turned off: only its own page tells
+            String html = httpGet("https://www.youtube.com/watch?v=" + id, 30000);
+            Matcher m = VIDEO_DETAILS.matcher(html);
+            if (m.find() && m.group(1).equals(id)) {
+                Matcher a = VIDEO_AUTHOR.matcher(html);
+                return new String[]{String.valueOf(Json.parse(m.group(2))), a.find(m.end()) ? String.valueOf(Json.parse(a.group(1))) : ""};
+            }
+        } catch (Exception e) { /* removed, or YouTube is busy */ }
+        String t = Json.str(item.get("title")), c = Json.str(item.get("artist")); // as YouTube listed it when it was picked
+        return t == null || c == null || c.isEmpty() ? null : new String[]{t, c};
+    }
+
+    private List<String> otherUploads(Map<String, Object> item, String device, List<String> tried) {
+        List<String> ids = new ArrayList<>();
+        String first = null;
+        synchronized (lock) { List<Object> v = Json.arr(item.get("videoIds")); if (v != null && !v.isEmpty()) first = String.valueOf(v.get(0)); }
+        String[] picked = first == null ? null : pickedVideo(item, first);
+        if (picked == null) return ids;
+        String title = picked[0], was = Json.str(item.get("artist"));
+        if (was == null || was.isEmpty()) synchronized (lock) { item.put("title", clean(title, 150)); item.put("artist", clean(picked[1], 80)); } // show the real title too
+        Set<String> seen = new HashSet<>(tried);
+        synchronized (lock) {
+            List<Object> have = Json.arr(item.get("videoIds"));
+            if (have != null) for (Object o : have) seen.add(String.valueOf(o));
+        }
+        loadChannels();
+        List<Object[]> found = new ArrayList<>(); // {id, rank}
+        List<Object[]> asks = new ArrayList<>(); // {song, query, first query of this reading}
+        for (SongOf s : songsOfVideo(title, picked[1], Json.str(item.get("search")))) {
+            String q = String.join(" ", s.words);
+            asks.add(new Object[]{s, q + (s.karaoke ? " karaoke" : " official"), true});
+            asks.add(new Object[]{s, q + (s.karaoke ? " videoke" : " lyrics"), false});
+        }
+        for (Object[] a : asks) {
+            if ((Boolean) a[2] && !found.isEmpty()) break; // the better reading of the title already found some
+            SongOf song = (SongOf) a[0];
+            String query = (String) a[1];
+            List<Map<String, Object>> results;
+            try { results = ytSearch(query); } catch (Exception e) { continue; }
+            for (int i = 0; i < results.size(); i++) {
+                Map<String, Object> r = results.get(i);
+                String id = Json.str(r.get("videoId")), t = Json.str(r.get("title"));
+                if (id == null || t == null || seen.contains(id) || Boolean.TRUE.equals(r.get("rough")) || isBlocked(id, device) || !sameSong(song, t, Json.str(r.get("channel")))) continue;
+                if (song.karaoke ? !isKaraokeTitle(t) || unwanted(t, title, null) : NOT_ORIGINAL.matcher(t).find() && !NOT_ORIGINAL.matcher(title).find()) continue;
+                seen.add(id);
+                String h = Json.str(r.get("channelHandle"));
+                found.add(new Object[]{id, rankResult(r, i, song.karaoke ? "karaoke" : "original", null, null) - (h != null && priorityChannels.contains(h) ? 20 : 0)});
+            }
+            if (found.size() >= 4) break;
+        }
+        Collections.sort(found, (a, b) -> (Integer) a[1] - (Integer) b[1]);
+        List<Object[]> top = found.subList(0, Math.min(6, found.size()));
+        List<Future<Map<String, Object>>> probes = new ArrayList<>();
+        for (Object[] t : top) { String id = (String) t[0]; probes.add(pool.submit(() -> probeVideo(id))); }
+        for (int k = 0; k < top.size(); k++) {
+            Map<String, Object> p;
+            try { p = probes.get(k).get(35, TimeUnit.SECONDS); } catch (Exception e) { p = Json.map("embed", true); }
+            if (!Boolean.FALSE.equals(p.get("embed"))) ids.add((String) top.get(k)[0]);
+        }
+        log.i("YouTube pick \"" + title + "\" won't play; same song: " + (ids.isEmpty() ? "none" : String.join(" ", ids)));
+        return ids;
+    }
+
     /** Every candidate was refused on this kind of device: search wider for other uploads of the same song. */
     private List<String> moreVideos(Map<String, Object> item, String device, List<String> tried) {
         List<String> ids = new ArrayList<>();
         String title = Json.str(item.get("title")), artist = Json.str(item.get("artist")), query = Json.str(item.get("query"));
-        if (title == null || title.isEmpty() || query == null || query.isEmpty()) return ids; // a YouTube-tab pick: one exact video
+        if (title == null || title.isEmpty()) return ids;
+        if (query == null || query.isEmpty()) return otherUploads(item, device, tried); // picked in the YouTube tab
         boolean orig = "original".equals(item.get("mode"));
         String base = (title + " " + (artist == null ? "" : artist)).trim();
         String[] queries = orig ? new String[]{base + " lyrics", base + " audio", base}
@@ -1334,7 +1479,7 @@ public class KantahanServer {
             if (!isVideoId(body.get("videoId"))) throw new IllegalArgumentException("Bad video id");
             String title = clean(body.get("title"), 150);
             it.put("type", "yt"); it.put("title", title.isEmpty() ? "YouTube video" : title); it.put("artist", clean(body.get("channel"), 80));
-            it.put("query", ""); List<Object> vids = new ArrayList<>(); vids.add(body.get("videoId").toString()); it.put("videoIds", vids);
+            it.put("query", ""); it.put("search", clean(body.get("search"), 120)); List<Object> vids = new ArrayList<>(); vids.add(body.get("videoId").toString()); it.put("videoIds", vids);
             return it;
         }
         if ("local".equals(type)) {

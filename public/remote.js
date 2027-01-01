@@ -203,13 +203,13 @@
   });
 
   // ------------------------------------------------------------ YouTube
-  var ytResults = [];
+  var ytResults = [], ytAsked = ''; // ytAsked = the words these results were searched with
   $('ytForm').addEventListener('submit', function (e) { e.preventDefault(); searchYt(); });
   function searchYt() {
     var q = $('ytSearch').value.trim(); if (!q) return;
     $('ytList').innerHTML = '<li class="empty">Hinahanap…</li>';
     api('/api/search?q=' + encodeURIComponent(q) + '&karaoke=' + ($('ytKaraoke').checked ? '1' : '0')).then(function (r) {
-      ytResults = r.results || [];
+      ytResults = r.results || []; ytAsked = q;
       renderYt();
     }).catch(function (e) { $('ytList').innerHTML = '<li class="empty">❌ ' + esc(e.message) + '</li>'; });
   }
@@ -296,7 +296,7 @@
     if (s) { openSave(ytResults[Number(s.getAttribute('data-save'))]); return; }
     var b = e.target.closest('button[data-i]'); if (!b) return;
     var v = ytResults[Number(b.getAttribute('data-i'))];
-    enqueue({ type: 'yt', videoId: v.videoId, title: v.title, channel: v.channel }, b.getAttribute('data-next') === '1');
+    enqueue({ type: 'yt', videoId: v.videoId, title: v.title, channel: v.channel, search: ytAsked }, b.getAttribute('data-next') === '1');
   });
 
   // ------------------------------------------------------------ local files
@@ -520,7 +520,7 @@
     var it = state.history[Number(b.getAttribute('data-h'))]; if (!it) return;
     if (it.no) enqueue(it.mode === 'original' ? { type: 'catalog', no: it.no, version: 'original' } : { type: 'catalog', no: it.no });
     else if (it.type === 'local') enqueue({ type: 'local', fileId: it.fileId });
-    else enqueue({ type: 'yt', videoId: it.videoIds[0], title: it.title, channel: it.artist });
+    else enqueue({ type: 'yt', videoId: it.videoIds[0], title: it.title, channel: it.artist, search: it.search });
   });
   // Clear: tap once to arm, tap again within 4 s to clear. (No confirm() box: the phone app's WebView can't show one,
   // so it always answered "no" there.) The song playing now is not touched; ⏭ skips that one.
